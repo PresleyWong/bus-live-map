@@ -145,6 +145,24 @@ a { color: var(--stop); }
 .eta-kicker { font-size: 11px; text-transform: uppercase; letter-spacing: 1.3px; color: var(--bus); margin: 14px 2px 0; font-weight: 600; }
 .sheet[data-dir="home"] .strip-stop { background: var(--mrt); box-shadow: 0 0 0 5px rgba(47, 210, 122, .2), 0 0 18px var(--mrt); }
 
+/* full-map mode: the panel shrinks to a live ETA bar */
+.mini-bar { display: none; width: 100%; align-items: center; gap: 12px; padding: 2px 4px 4px; text-align: left; }
+.sheet.mini > :not(.grabber):not(.mini-bar) { display: none !important; }
+.sheet.mini .mini-bar { display: flex; }
+.sheet.mini { padding-bottom: calc(10px + var(--safe-b)); }
+.mini-eta { min-width: 64px; font-size: 32px; font-weight: 700; line-height: 1; letter-spacing: -1px; white-space: nowrap;
+  background: linear-gradient(180deg, #fff, #ffcf70); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.mini-eta small { font-size: 13px; letter-spacing: 0; margin-left: 3px; -webkit-text-fill-color: var(--mute); }
+.mini-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mini-k { font-size: 10.5px; text-transform: uppercase; letter-spacing: 1.1px; color: var(--bus); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-up { color: var(--mute); flex: none; }
+#btnFull .ico-panel, #btnFull[aria-pressed="true"] .ico-full { display: none; }
+#btnFull[aria-pressed="true"] .ico-panel { display: block; }
+.grabber { cursor: pointer; position: relative; }
+.grabber::before { content: ""; position: absolute; inset: -12px -60px; }
+.sheet { transition: transform .35s cubic-bezier(.2, .8, .2, 1), max-height .35s; }
+
 /* stop picker */
 .picker { position: fixed; inset: 0; z-index: 10; background: rgba(3, 5, 10, .55); display: flex; align-items: flex-end; justify-content: center; }
 .picker[hidden], .arrive[hidden] { display: none; }
@@ -184,6 +202,7 @@ a { color: var(--stop); }
   .sheet { left: 16px; right: auto; bottom: 16px; width: 400px; border-radius: 24px; max-height: calc(100vh - 110px); }
   .sheet .more { display: block !important; }
   .grabber { display: none; }
+  #btnFull { display: none; }
   .topbar { width: 400px; left: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

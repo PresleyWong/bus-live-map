@@ -30,6 +30,10 @@
   </header>
 
   <nav class="fab-col" aria-label="Map controls">
+    <button class="fab glass" id="btnFull" title="Full map" aria-label="Full map" aria-pressed="false">
+      <svg class="ico-full" viewBox="0 0 24 24" width="20" height="20"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M4 15v5h5M20 15v5h-5M12 4v10M8 10l4 4 4-4"/></svg>
+      <svg class="ico-panel" viewBox="0 0 24 24" width="20" height="20"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M4 20h16M12 16V6M8 10l4-4 4 4"/></svg>
+    </button>
     <button class="fab glass" id="btnView" title="Toggle 3D / top view" aria-label="Toggle 3D view">3D</button>
     <button class="fab glass" id="btnFollow" title="Follow the next bus" aria-label="Follow next bus">
       <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 2 4.5 20.3l.7.7L12 18l6.8 3 .7-.7z"/></svg>
@@ -44,6 +48,12 @@
 
   <section class="sheet glass" id="sheet">
     <div class="grabber" id="grabber" role="button" aria-label="Expand panel" tabindex="0"></div>
+
+    <button class="mini-bar" id="miniBar" aria-label="Show trip details">
+      <span class="mini-eta"><span id="miniNum">--</span><small id="miniUnit"></small></span>
+      <span class="mini-txt"><span class="mini-k" id="miniKicker"></span><span class="mini-t" id="miniTitle">Looking for buses…</span></span>
+      <svg class="mini-up" viewBox="0 0 24 24" width="22" height="22"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="m6 15 6-6 6 6"/></svg>
+    </button>
 
     <div class="jr-head">
       <div class="jr-title"><span class="jr-kicker">Your trip</span><span id="jrTitle">To the MRT</span></div>
