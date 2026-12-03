@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Bus Live 3D</title>
+  <meta name="description" content="Live 3D map of your Rapid feeder bus with arrival alerts at your stop.">
+  <meta name="theme-color" content="#070b14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="vendor/maplibre-gl.css">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="map" aria-label="Live map"></div>
+  <div class="vignette"></div>
+
+  <header class="topbar glass">
+    <div class="route-badge" id="routeBadge">T801</div>
+    <div class="route-meta">
+      <div class="route-name" id="routeName">Loading route…</div>
+      <div class="live" id="liveStatus"><span class="dot"></span><span id="liveText">Connecting</span></div>
+    </div>
+  </header>
+
+  <nav class="fab-col" aria-label="Map controls">
+    <button class="fab glass" id="btnView" title="Toggle 3D / top view" aria-label="Toggle 3D view">3D</button>
+    <button class="fab glass" id="btnFollow" title="Follow the next bus" aria-label="Follow next bus">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 2 4.5 20.3l.7.7L12 18l6.8 3 .7-.7z"/></svg>
+    </button>
+    <button class="fab glass" id="btnStop" title="Fly to my stop" aria-label="Fly to my stop">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7m0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5"/></svg>
+    </button>
+    <button class="fab glass" id="btnRoute" title="Show whole route" aria-label="Show whole route">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path fill="none" stroke="currentColor" stroke-width="2" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+    </button>
+  </nav>
+
+  <section class="sheet glass" id="sheet">
+    <div class="grabber" id="grabber" role="button" aria-label="Expand panel" tabindex="0"></div>
+
+    <div class="jr-head">
+      <div class="jr-title"><span class="jr-kicker">Your trip</span><span id="jrTitle">To the MRT</span></div>
+      <label class="auto-sw" title="Pick the direction from the time of day">
+        <input type="checkbox" id="autoDir" role="switch">
+        <span class="sw" aria-hidden="true"></span>
+        <span class="auto-txt">Auto</span>
+      </label>
+    </div>
+
+    <div class="journey" id="journey" data-dir="mrt">
+      <div class="jr-rail" aria-hidden="true"><span class="jr-dot"></span><span class="jr-line"></span><span class="jr-dot end"></span></div>
+      <div class="jr-rows" id="jrRows">
+        <button class="jr-row" id="jrA"><span class="jr-ico"></span><span class="jr-txt"><span class="jr-label"></span><span class="jr-name"></span></span><span class="jr-edit" title="Change home stop"><svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M3 17.3V21h3.7L17.8 9.9l-3.7-3.7zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.7 3.7z"/></svg></span></button>
+        <button class="jr-row" id="jrB"><span class="jr-ico"></span><span class="jr-txt"><span class="jr-label"></span><span class="jr-name"></span></span><span class="jr-edit" title="Change home stop"><svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M3 17.3V21h3.7L17.8 9.9l-3.7-3.7zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.7 3.7z"/></svg></span></button>
+      </div>
+      <button class="jr-swap" id="jrSwap" aria-label="Reverse direction" title="Reverse direction">
+        <svg viewBox="0 0 24 24" width="22" height="22"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M7 4v15M3.5 7.5 7 4l3.5 3.5M17 20V5M13.5 16.5 17 20l3.5-3.5"/></svg>
+      </button>
+    </div>
+    <div class="jr-hint" id="tripHint"></div>
+
+    <div class="eta-kicker" id="etaKicker">Bus reaches your stop in</div>
+    <div class="eta-hero" id="etaHero" style="margin-top:2px">
+      <div class="eta-big"><span id="etaNum">--</span><small id="etaUnit">min</small></div>
+      <div class="eta-text">
+        <div id="etaTitle">Looking for buses…</div>
+        <div class="eta-sub" id="etaSub">Live positions update every 10 seconds</div>
+      </div>
+    </div>
+
+    <div class="strip" id="strip" aria-hidden="true">
+      <div class="strip-track"></div>
+      <div class="strip-fill" id="stripFill"></div>
+      <div class="strip-stop" id="stripStop"></div>
+      <div class="strip-bus" id="stripBus"></div>
+    </div>
+
+    <div class="alert-row">
+      <button class="bell" id="btnAlert" aria-pressed="false">
+        <svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.5-2.5h-5A2.5 2.5 0 0 0 12 22m7-6V11a7 7 0 0 0-5.5-6.8V3a1.5 1.5 0 0 0-3 0v1.2A7 7 0 0 0 5 11v5l-2 2v1h18v-1z"/></svg>
+      </button>
+      <div class="alert-copy">
+        <div id="alertTitle">Arrival alert off</div>
+        <div class="eta-sub" id="alertSub">Alert me when the bus is</div>
+      </div>
+      <div class="stepper">
+        <button id="minus" aria-label="Fewer minutes">−</button>
+        <span id="alertMin">5</span><small>min</small>
+        <button id="plus" aria-label="More minutes">+</button>
+      </div>
+    </div>
+
+    <div class="more" id="more">
+      <h3 id="listTitle">Coming to your stop</h3>
+      <ul class="arrivals" id="arrivals"></ul>
+      <label class="toggle"><input type="checkbox" id="wakeLock"> Keep screen on while an alert is set</label>
+      <button class="install" id="btnInstall" hidden>Install app</button>
+      <p class="fine">Live data: <a href="https://developer.data.gov.my/realtime-api/gtfs-realtime" target="_blank" rel="noopener">data.gov.my GTFS Realtime</a> (Prasarana). Map © <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>. Arrival times are estimates from the timetable and live position.</p>
+    </div>
+  </section>
+
+  <div class="picker" id="picker" hidden>
+    <div class="picker-card glass">
+      <div class="picker-head">
+        <input id="stopSearch" type="search" placeholder="Search for your home stop" autocomplete="off">
+        <button id="closePicker" aria-label="Close">✕</button>
+      </div>
+      <ol class="stop-list" id="stopList"></ol>
+    </div>
+  </div>
+
+  <div class="arrive" id="arrive" hidden>
+    <div class="arrive-ring"></div>
+    <div class="arrive-card">
+      <div class="arrive-kicker">Bus approaching</div>
+      <div class="arrive-num" id="arriveNum">3</div>
+      <div class="arrive-unit" id="arriveUnit"></div>
+      <div class="arrive-plate" id="arrivePlate"></div>
+      <button id="arriveOk">Got it</button>
+    </div>
+  </div>
+
+  <script src="vendor/maplibre-gl.js"></script>
+  <script src="vendor/three.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

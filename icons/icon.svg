@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#121c33"/><stop offset="1" stop-color="#070b14"/></linearGradient>
+    <linearGradient id="bus" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcf70"/><stop offset="1" stop-color="#ff9500"/></linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="0" fill="url(#bg)"/>
+  <path d="M60 400 C 160 330, 230 420, 300 330 S 430 200, 470 150" fill="none" stroke="#ff2d55" stroke-width="26" stroke-linecap="round" opacity=".9"/>
+  <g transform="translate(150 150)">
+    <rect x="0" y="0" width="212" height="170" rx="34" fill="url(#bus)"/>
+    <rect x="22" y="26" width="168" height="66" rx="12" fill="#0b1220"/>
+    <rect x="22" y="110" width="40" height="22" rx="8" fill="#fff"/>
+    <rect x="150" y="110" width="40" height="22" rx="8" fill="#fff"/>
+    <rect x="22" y="160" width="40" height="30" rx="8" fill="#0b1220"/>
+    <rect x="150" y="160" width="40" height="30" rx="8" fill="#0b1220"/>
+  </g>
+  <circle cx="420" cy="120" r="34" fill="#3de0ff"/><circle cx="420" cy="120" r="56" fill="none" stroke="#3de0ff" stroke-width="8" opacity=".45"/>
+</svg>
