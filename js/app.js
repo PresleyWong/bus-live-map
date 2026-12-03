@@ -567,7 +567,24 @@ function updateDepartures() {
     `${next.bus ? next.bus.plate : 'The next bus'} leaves ${title(origin.name)} at ${hhmm(next.pred)}`, `min until it leaves ${title(origin.name)}`, next.bus?.plate || ROUTE);
 }
 
+// Full-map view: frame the next bus together with the stop you board at.
+function frameBusAndStop() {
+  const s = boardingStop(), b = state.buses.get(state.nextBusId);
+  if (!s) return;
+  setFollow(false);
+  if (!b?.render) { map.easeTo({ center: [s.lon, s.lat], zoom: 15.5, duration: 1200 }); return; }
+  const bounds = new maplibregl.LngLatBounds([s.lon, s.lat], [s.lon, s.lat]).extend([b.render.lon, b.render.lat]);
+  map.fitBounds(bounds, { padding: { top: 140, bottom: 140, left: 50, right: 90 }, maxZoom: 16.5,
+    pitch: state.view3d ? 55 : 0, bearing: map.getBearing(), duration: 1600 });
+}
+
+function syncMini() {
+  $('miniNum').textContent = $('etaNum').textContent; $('miniUnit').textContent = $('etaUnit').textContent;
+  $('miniKicker').textContent = $('etaKicker').textContent; $('miniTitle').textContent = $('etaTitle').textContent;
+}
+
 function updateLiveBadge() {
+  syncMini();
   const el = $('liveStatus');
   el.classList.toggle('on', state.feedOk); el.classList.toggle('err', !state.feedOk && state.lastFetch === 0 ? false : !state.feedOk);
   if (!state.lastFetch) { $('liveText').textContent = state.feedOk ? 'Live' : 'Connecting'; return; }
@@ -692,7 +709,31 @@ function wireUi() {
   $('closePicker').onclick = () => $('picker').hidden = true;
   $('picker').onclick = e => { if (e.target === $('picker')) $('picker').hidden = true; };
   $('stopSearch').oninput = buildPicker;
-  $('grabber').onclick = () => $('sheet').classList.toggle('open');
+  // Panel has three sizes on phones: mini (full map), normal, open (list).
+  const sheet = $('sheet');
+  const setSheet = mode => {
+    sheet.classList.toggle('mini', mode === 'mini'); sheet.classList.toggle('open', mode === 'open');
+    $('btnFull').setAttribute('aria-pressed', mode === 'mini');
+    $('btnFull').title = $('btnFull').ariaLabel = mode === 'mini' ? 'Show panel' : 'Full map';
+    if (mode !== 'open') sheet.scrollTop = 0;
+    syncMini();
+  };
+  const mode = () => sheet.classList.contains('mini') ? 'mini' : sheet.classList.contains('open') ? 'open' : 'normal';
+  $('btnFull').onclick = () => {
+    const going = mode() !== 'mini';
+    setSheet(going ? 'mini' : 'normal');
+    if (going) frameBusAndStop();
+  };
+  $('miniBar').onclick = () => setSheet('normal');
+  $('grabber').onclick = () => setSheet(mode() === 'normal' ? 'open' : 'normal');
+  let sy = null;
+  sheet.addEventListener('touchstart', e => { sy = sheet.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
+  sheet.addEventListener('touchend', e => {
+    if (sy == null) return; const dy = e.changedTouches[0].clientY - sy; sy = null;
+    const m = mode();
+    if (dy < -40) setSheet(m === 'mini' ? 'normal' : 'open');
+    else if (dy > 50) setSheet(m === 'open' ? 'normal' : 'mini');
+  }, { passive: true });
   $('btnStop').onclick = flyToStop;
   $('btnRoute').onclick = () => fitRoute();
   $('btnFollow').onclick = () => setFollow(!state.follow);
