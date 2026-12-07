@@ -1,6 +1,6 @@
 // App shell cache, runtime cache for map tiles. Live bus data is never cached.
-const VERSION = 'blm-v6';
-const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/gtfsrt.js', 'js/route.js',
+const VERSION = 'blm-v7';
+const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/gtfsrt.js', 'js/route.js', 'js/sun.js',
   'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', 'vendor/three.min.js', 'js/bus3d.js', 'js/landmarks.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'data/T801.json', 'data/landmarks.json'];
 const TILE_CACHE = 'blm-tiles', TILE_LIMIT = 1500;
 

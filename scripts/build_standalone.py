@@ -12,7 +12,7 @@ routes = sys.argv[1:] or ["T801"]
 
 html = read("index.html")
 js = "\n".join(re.sub(r"^(import .*;|export )", lambda m: "" if m.group(0).startswith("import") else "", read(f"js/{f}"), flags=re.M)
-               for f in ("gtfsrt.js", "route.js", "bus3d.js", "landmarks.js", "app.js"))
+               for f in ("gtfsrt.js", "route.js", "sun.js", "bus3d.js", "landmarks.js", "app.js"))
 data = {r: json.loads(read(f"data/{r}.json")) for r in routes}
 icon = read("icons/icon.svg").replace('"', "'").replace("\n", "")
 

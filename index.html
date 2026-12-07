@@ -3,7 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Bus Live 3D</title>
+  <title>Bas Mana?</title>
+  <meta name="apple-mobile-web-app-title" content="Bas Mana?">
+  <meta name="application-name" content="Bas Mana?">
   <meta name="description" content="Live 3D map of your Rapid feeder bus with arrival alerts at your stop.">
   <meta name="theme-color" content="#070b14">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -28,6 +30,11 @@
       <div class="live" id="liveStatus"><span class="dot"></span><span id="liveText">Connecting</span></div>
     </div>
   </header>
+
+  <div class="banner glass" id="banner" role="status" hidden>
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 2 1 21h22zm1 15h-2v-2h2zm0-4h-2V9h2z"/></svg>
+    <span id="bannerText"></span>
+  </div>
 
   <nav class="fab-col" aria-label="Map controls">
     <button class="fab glass" id="btnFull" title="Full map" aria-label="Full map" aria-pressed="false">
@@ -110,6 +117,7 @@
     <div class="more" id="more">
       <h3 id="listTitle">Coming to your stop</h3>
       <ul class="arrivals" id="arrivals"></ul>
+      <p class="rel-note" id="relNote"></p>
       <label class="toggle"><input type="checkbox" id="wakeLock"> Keep screen on while an alert is set</label>
       <button class="install" id="btnInstall" hidden>Install app</button>
       <p class="fine">Live data: <a href="https://developer.data.gov.my/realtime-api/gtfs-realtime" target="_blank" rel="noopener">data.gov.my GTFS Realtime</a> (Prasarana). Map © <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>. Arrival times are estimates from the timetable and live position.</p>

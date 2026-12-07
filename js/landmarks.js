@@ -380,9 +380,9 @@ export class LandmarkLayer {
     this.base = new THREE.Matrix4().makeTranslation(this.mo.x, this.mo.y, this.mo.z).scale(new THREE.Vector3(this.s, -this.s, this.s));
     this.camera = new THREE.Camera();
     const scene = this.scene = new THREE.Scene();
-    scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x1a2233, 1.5));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(-60, -90, 160); scene.add(sun);
-    const fill = new THREE.DirectionalLight(0x8fb0ff, 0.5); fill.position.set(80, 60, 50); scene.add(fill);
+    this.hemi = new THREE.HemisphereLight(0xcfe3ff, 0x1a2233, 1.5); scene.add(this.hemi);
+    const sun = this.sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(-60, -90, 160); scene.add(sun); scene.add(sun.target);
+    this.fill = new THREE.DirectionalLight(0x8fb0ff, 0.5); this.fill.position.set(80, 60, 50); scene.add(this.fill);
 
     const place = (obj, fr) => { obj.position.set(fr.x, fr.y, 0); obj.rotation.z = fr.ang; scene.add(obj); return obj; };
     const { mahogany, kwasa } = this.data;
@@ -407,8 +407,59 @@ export class LandmarkLayer {
     this.renderer = new THREE.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
     this.renderer.autoClear = false;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.setupShadows();
     this.t0 = performance.now();
     window.__landmarks = this;
+    if (this.pendingSun) this.setSun(...this.pendingSun);
+  }
+
+  // Real-time sun shadows: the landmarks (and the moving train) cast shadows on the ground and on each other.
+  setupShadows() {
+    const box = new THREE.Box3();
+    this.scene.children.forEach(o => { if (o.isGroup || o.isMesh) box.expandByObject(o); });
+    const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+    this.shadowCenter = new THREE.Vector3(c.x, c.y, 0);
+    const half = Math.max(size.x, size.y) / 2 + 120;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const sh = this.sun.shadow;
+    sh.mapSize.set(4096, 4096);
+    Object.assign(sh.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: 6000 });
+    sh.camera.updateProjectionMatrix();
+    sh.bias = -0.0005; sh.normalBias = 0.6;
+    this.scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = !o.material?.transparent; } });
+    const ground = this.ground = new THREE.Mesh(new THREE.PlaneGeometry(half * 2, half * 2),
+      new THREE.ShadowMaterial({ color: 0x0b1530, opacity: 0.38, depthWrite: false }));
+    ground.position.set(c.x, c.y, 0.05); ground.receiveShadow = true; ground.renderOrder = -1;
+    this.scene.add(ground);
+    // remember each material's glow so daylight can dim lit windows
+    this.glow = [];
+    this.scene.traverse(o => { if (o.isMesh) [].concat(o.material).forEach(m => { if (m && m.emissiveIntensity != null && !this.glow.some(g => g.m === m)) this.glow.push({ m, i: m.emissiveIntensity }); }); });
+  }
+
+  /** dir: unit vector toward the sun in local metres (x east, y north, z up); day: 0 night … 1 day */
+  setSun(dir, day) {
+    if (!this.renderer) { this.pendingSun = [dir, day]; return; }
+    const up = dir[2] > 0.03;
+    if (up) {
+      this.sun.position.set(this.shadowCenter.x + dir[0] * 2500, this.shadowCenter.y + dir[1] * 2500, dir[2] * 2500);
+      this.sun.color.setHSL(0.1, 0.6 * (1 - Math.min(1, dir[2] * 3)), 0.95);   // warm when low
+      this.sun.intensity = 1.2 + 1.6 * Math.min(1, dir[2] * 2);
+    } else {
+      this.sun.position.set(this.shadowCenter.x - 60, this.shadowCenter.y - 90, 160);   // soft "moonlight" key
+      this.sun.color.set(0xbcd0ff); this.sun.intensity = 1.1;
+    }
+    this.sun.target.position.copy(this.shadowCenter); this.sun.target.updateMatrixWorld();
+    this.sun.castShadow = up;
+    this.ground.visible = up;
+    this.ground.material.opacity = 0.22 + 0.2 * day;
+    this.hemi.intensity = 1.5 + 0.6 * day; this.hemi.groundColor.set(day > 0.5 ? 0x8a8f99 : 0x1a2233);
+    this.fill.intensity = 0.5 * (1 - 0.5 * day);
+    for (const g of this.glow) {
+      const keep = g.m === MAT.redLight || g.m === MAT.trainHead;
+      g.m.emissiveIntensity = keep ? g.i : g.i * (1 - 0.8 * day);
+    }
+    this.map?.triggerRepaint();
   }
 
   tick(now) {
