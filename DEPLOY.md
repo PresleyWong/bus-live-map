@@ -1,4 +1,4 @@
-# Deploying Bus Live 3D to GitHub Pages
+# Deploying Bas Mana? to GitHub Pages
 
 No coding or command line needed. You only need a free GitHub account and a web browser
 (Chrome or Edge on a computer works best for uploading).

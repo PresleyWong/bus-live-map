@@ -164,6 +164,13 @@ function buildBus(M) {
 }
 
 export class BusLayer {
+  setSun(dir, day) {
+    if (!this.sun) return;
+    if (dir[2] > 0.03) { this.sun.position.set(dir[0] * 200, dir[1] * 200, dir[2] * 200); this.sun.intensity = 1.3 + 1.2 * Math.min(1, dir[2] * 2); }
+    else { this.sun.position.set(-40, -60, 120); this.sun.intensity = 1.5; }
+    this.hemi.intensity = 1.6 + 0.5 * day; this.fill.intensity = 0.6 * (1 - 0.5 * day);
+  }
+
   constructor(route, origin) {
     this.id = 'bus-3d'; this.type = 'custom'; this.renderingMode = '3d';
     this.route = route; this.origin = origin; this.buses = new Map();
@@ -173,9 +180,9 @@ export class BusLayer {
     this.map = map;
     this.camera = new THREE.Camera();
     this.scene = new THREE.Scene();
-    this.scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x1a2233, 1.6));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(-40, -60, 120); this.scene.add(sun);
-    const fill = new THREE.DirectionalLight(0x88aaff, 0.6); fill.position.set(60, 80, 40); this.scene.add(fill);
+    this.hemi = new THREE.HemisphereLight(0xcfe3ff, 0x1a2233, 1.6); this.scene.add(this.hemi);
+    const sun = this.sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(-40, -60, 120); this.scene.add(sun);
+    const fill = this.fill = new THREE.DirectionalLight(0x88aaff, 0.6); fill.position.set(60, 80, 40); this.scene.add(fill);
     this.M = makeMaterials(this.route);
     this.template = buildBus(this.M);
     this.renderer = new THREE.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });

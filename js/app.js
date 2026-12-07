@@ -2,6 +2,7 @@ import { decodeVehicles } from './gtfsrt.js';
 import { Route, footprint, circle, metersBetween } from './route.js';
 import { BusLayer } from './bus3d.js';
 import { LandmarkLayer } from './landmarks.js';
+import { sunPosition, daylight } from './sun.js';
 
 // ---------- config ----------
 const params = new URLSearchParams(location.search);
@@ -28,6 +29,9 @@ const state = {
   follow: false, view3d: store.get('view3d', true),
   trip: store.get('trip', 'auto'),           // 'auto' | 'mrt' | 'home'
   nextBusId: null,
+  lastLiveAt: store.get('lastLive.' + ROUTE, 0),
+  openedAt: Date.now(),
+  feedFailSince: 0,
 };
 if (DEBUG) window.__blm = state;
 
@@ -64,43 +68,83 @@ const map = new maplibregl.Map({
 map.addControl(new maplibregl.AttributionControl({ compact: true }));
 if (DEBUG) window.__map = map;
 
+// ---------- day / night map ----------
+// The base style (OpenFreeMap liberty) is a daytime style. At night we re-tint it; by day we restore the originals.
+const themed = [];   // { id, prop, layout, day, night }
+function themeProp(id, prop, night, layout = false) {
+  try {
+    const day = layout ? map.getLayoutProperty(id, prop) : map.getPaintProperty(id, prop);
+    const defaults = { 'fill-extrusion-opacity': 1, 'fill-opacity': 1, 'text-halo-color': 'rgba(0,0,0,0)', 'text-color': '#000000' };
+    themed.push({ id, prop, layout, day: day ?? defaults[prop] ?? null, night });
+  } catch { /* layer has no such property */ }
+}
 function styleMap() {
-  // Moody night look over the light base style.
   const tint = {
     background: ['background-color', '#0b1220'], water: ['fill-color', '#0d2236'], park: ['fill-color', '#0f2a22'],
     landcover_wood: ['fill-color', '#0f2620'], landcover_grass: ['fill-color', '#0f2620'], landuse_residential: ['fill-color', '#101a2b'],
   };
   for (const layer of map.getStyle().layers) {
     const id = layer.id;
-    try {
-      if (tint[id]) map.setPaintProperty(id, ...tint[id]);
-      else if (layer.type === 'background') map.setPaintProperty(id, 'background-color', '#0b1220');
-      else if (layer.type === 'fill' && /landuse|landcover|park|building/.test(id)) map.setPaintProperty(id, 'fill-color', '#111b2e');
-      else if (layer.type === 'fill' && /water/.test(id)) map.setPaintProperty(id, 'fill-color', '#0d2236');
-      else if (layer.type === 'line' && /road|street|highway|motorway|trunk|primary|secondary|tertiary|minor|service|path|track|bridge|tunnel/.test(id)) {
-        map.setPaintProperty(id, 'line-color', /motorway|trunk/.test(id) ? '#33415e' : '#222d45');
-      } else if (layer.type === 'line' && /water|river/.test(id)) map.setPaintProperty(id, 'line-color', '#0d2236');
-      else if (layer.type === 'symbol') {
-        map.setPaintProperty(id, 'text-color', '#8ea2c6');
-        map.setPaintProperty(id, 'text-halo-color', '#0b1220');
-        if (/poi/.test(id)) map.setLayoutProperty(id, 'visibility', 'none');
-      } else if (layer.type === 'fill-extrusion') {
-        map.setPaintProperty(id, 'fill-extrusion-color', ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 6], 0, '#18243b', 40, '#24375a', 120, '#3a5486']);
-        map.setPaintProperty(id, 'fill-extrusion-opacity', 0.92);
-      }
-    } catch { /* property not supported on this layer */ }
+    if (tint[id]) themeProp(id, ...tint[id]);
+    else if (layer.type === 'background') themeProp(id, 'background-color', '#0b1220');
+    else if (layer.type === 'fill' && /landuse|landcover|park|building/.test(id)) themeProp(id, 'fill-color', '#111b2e');
+    else if (layer.type === 'fill' && /water/.test(id)) themeProp(id, 'fill-color', '#0d2236');
+    else if (layer.type === 'line' && /road|street|highway|motorway|trunk|primary|secondary|tertiary|minor|service|path|track|bridge|tunnel/.test(id)) {
+      themeProp(id, 'line-color', /motorway|trunk/.test(id) ? '#33415e' : '#222d45');
+    } else if (layer.type === 'line' && /water|river/.test(id)) themeProp(id, 'line-color', '#0d2236');
+    else if (layer.type === 'symbol') {
+      themeProp(id, 'text-color', '#8ea2c6'); themeProp(id, 'text-halo-color', '#0b1220');
+      if (/poi/.test(id)) map.setLayoutProperty(id, 'visibility', 'none');
+    } else if (layer.type === 'fill-extrusion') {
+      themeProp(id, 'fill-extrusion-color', ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 6], 0, '#18243b', 40, '#24375a', 120, '#3a5486']);
+      themeProp(id, 'fill-extrusion-opacity', 0.92);
+    }
   }
   const hasBuildings = map.getStyle().layers.some(l => l.type === 'fill-extrusion');
   if (!hasBuildings && map.getSource('openmaptiles')) {
     map.addLayer({ id: 'blm-buildings', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building', minzoom: 13,
-      paint: { 'fill-extrusion-color': '#1d2c48', 'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
+      paint: { 'fill-extrusion-color': '#d6d9de', 'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
                'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0], 'fill-extrusion-opacity': 0.9 } });
+    themeProp('blm-buildings', 'fill-extrusion-color', '#1d2c48');
   }
-  try {
-    map.setSky({ 'sky-color': '#0a1630', 'horizon-color': '#3a1f4d', 'fog-color': '#0b1220', 'sky-horizon-blend': 0.6,
-                 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.25, 'atmosphere-blend': 0.8 });
-  } catch { /* older engines */ }
-  map.setLight({ anchor: 'viewport', color: '#cfe0ff', intensity: 0.45, position: [1.4, 210, 40] });
+  updateDaylight(true);
+  setInterval(() => updateDaylight(), 60e3);
+}
+
+// ?time=18:45 previews the map at another time of day (KL time)
+const TIME_OVERRIDE = (() => { const m = /^(\d{1,2}):(\d{2})$/.exec(params.get('time') || ''); return m ? (+m[1] * 60 + +m[2]) * 60 : null; })();
+function sunNow() {
+  let ms = Date.now();
+  if (TIME_OVERRIDE != null) ms += (TIME_OVERRIDE - klNow().secs) * 1000;
+  const c = state.route?.pointAt(state.route.length / 2) || { lat: 3.17, lon: 101.57 };
+  return sunPosition(ms, c.lat, c.lon);
+}
+function updateDaylight(force = false) {
+  const sun = sunNow(), f = daylight(sun.alt), isDay = f >= 0.5;
+  state.sun = sun; state.daylight = f;
+  if (force || isDay !== state.isDay) {
+    state.isDay = isDay;
+    document.body.classList.toggle('day', isDay);
+    // our own label layers (added after the base style was themed)
+    const own = { 'stop-labels': isDay ? ['#1d2a44', '#ffffff'] : ['#c8d6f0', '#0b1220'] };
+    for (const [id, [c, h]] of Object.entries(own)) if (map.getLayer(id)) { map.setPaintProperty(id, 'text-color', c); map.setPaintProperty(id, 'text-halo-color', h); }
+    for (const t of themed) {
+      try { (t.layout ? map.setLayoutProperty : map.setPaintProperty).call(map, t.id, t.prop, isDay ? t.day : t.night); } catch { /* ignore */ }
+    }
+    try {
+      map.setSky(isDay
+        ? { 'sky-color': '#7fb8ff', 'horizon-color': '#e6f2ff', 'fog-color': '#eef3f8', 'sky-horizon-blend': 0.5, 'horizon-fog-blend': 0.7, 'fog-ground-blend': 0.35, 'atmosphere-blend': 0.6 }
+        : { 'sky-color': '#0a1630', 'horizon-color': '#3a1f4d', 'fog-color': '#0b1220', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.25, 'atmosphere-blend': 0.8 });
+    } catch { /* older engines */ }
+  }
+  const deg = 180 / Math.PI, altDeg = sun.alt * deg;
+  // MapLibre's light lights extrusion walls from the sun's real direction by day
+  map.setLight(altDeg > 0
+    ? { anchor: 'map', color: '#fff4e0', intensity: 0.25 + 0.3 * Math.min(1, altDeg / 30), position: [1.5, sun.az * deg, Math.max(10, 90 - altDeg)] }
+    : { anchor: 'viewport', color: '#cfe0ff', intensity: 0.45, position: [1.4, 210, 40] });
+  const dir = [Math.sin(sun.az) * Math.cos(sun.alt), Math.cos(sun.az) * Math.cos(sun.alt), Math.sin(sun.alt)];
+  window.__landmarks?.setSun?.(dir, f);
+  state.bus3d?.setSun?.(dir, f);
 }
 
 const empty = { type: 'FeatureCollection', features: [] };
@@ -155,6 +199,7 @@ function addRouteLayers() {
     try {
       const mid = r.pointAt(r.length / 2);
       map.addLayer(new LandmarkLayer(state.landmarks, [mid.lon, mid.lat]), 'bus-halo');
+      setTimeout(() => updateDaylight(), 0);
     } catch (e) { console.warn('3D landmarks unavailable', e); }
   }
 
@@ -299,6 +344,7 @@ async function poll() {
   try {
     const res = await fetch(FEED(state.data.category), { cache: 'no-store' });
     if (!res.ok) throw new Error(res.status);
+    state.feedFailSince = 0;
     const { vehicles } = decodeVehicles(await res.arrayBuffer());
     const mine = vehicles.filter(v => v.routeId === ROUTE || v.routeId === state.data.routeId);
     const now = performance.now(), seen = new Set();
@@ -309,6 +355,7 @@ async function poll() {
       if (old && old.fix.timestamp === v.timestamp && old.fix.lat === v.lat && old.fix.lon === v.lon) continue; // no new fix yet
       const proj = state.route.project(v.lon, v.lat, v.bearing, v.speed, old?.dist);
       const onRoute = !!proj && proj.off < 120;
+      if (onRoute) observeTrip(old, v, proj.dist);
       state.buses.set(v.id, {
         fix: v, onRoute, dist: onRoute ? proj.dist : null,
         render: old?.render, renderDist: onRoute ? old?.renderDist : null, eta: null,
@@ -321,10 +368,12 @@ async function poll() {
       if (Date.now() / 1000 - b.fix.timestamp > LOST_KEEP_S) state.buses.delete(id); else b.lost = true;
     }
     state.lastFetch = Date.now(); state.feedOk = true;
+    if ([...state.buses.values()].some(b => !b.lost && b.onRoute)) { state.lastLiveAt = Date.now(); store.set('lastLive.' + ROUTE, state.lastLiveAt); }
     store.set('seen.' + ROUTE, [...state.buses.values()].map(b => b.fix));
   } catch (e) {
     console.warn('feed error', e);
     state.feedOk = false;
+    state.feedFailSince ||= Date.now();
   }
   updateEta();
 }
@@ -452,9 +501,10 @@ function updateToMrt() {
   if (next) {
     setBigEta(next.eta);
     $('etaTitle').textContent = `${next.plate} is ${next.stops === 0 ? 'at the next stop' : next.stops + ' stop' + (next.stops > 1 ? 's' : '') + ' away'}`;
-    $('etaSub').textContent = next.nextTrip
+    const hu = relText(usualDelay('h_' + stop.id, next.dep ?? matchDep(now + next.eta - stop.t)));
+    $('etaSub').textContent = (hu ? `This trip is ${hu} · ` : '') + (next.nextTrip
       ? `Finishing its loop first, then leaves ${title(r.stops[0].name).replace(/ Pintu \w+$/, "")} at ${hhmm(next.dep)}`
-      : `${next.distKm.toFixed(1)} km away · last GPS ${next.age}s ago, position estimated`;
+      : `${next.distKm.toFixed(1)} km away · last GPS ${next.age}s ago, position estimated`);
     const total = Math.max(next.distKm, 0.01), span = Math.min(6, Math.max(2, total * 1.2));
     const pct = Math.max(0, Math.min(1, 1 - total / span));
     $('strip').classList.add('has-bus');
@@ -465,7 +515,8 @@ function updateToMrt() {
     if (s) {
       setBigEta(s.at - now);
       $('etaTitle').textContent = state.buses.size ? 'No bus heading to your stop yet' : 'No T801 bus on the road right now';
-      $('etaSub').textContent = `Next by timetable at ${hhmm(s.at)} (leaves Kwasa Sentral ${hhmm(s.dep)})`.replace('T801', ROUTE);
+      const su = relText(usualDelay('h_' + stop.id, s.dep));
+      $('etaSub').textContent = `Next by timetable at ${hhmm(s.at)} (leaves Kwasa Sentral ${hhmm(s.dep)})${su ? ` · ${su}` : ''}`;
     } else {
       $('etaNum').textContent = '--'; $('etaUnit').textContent = '';
       $('etaTitle').textContent = 'No more buses today'; $('etaSub').textContent = 'Check back in the morning';
@@ -476,10 +527,12 @@ function updateToMrt() {
   $('listTitle').textContent = `Buses to ${title(stop.name)}`;
   const ul = $('arrivals'); ul.innerHTML = '';
   const rows = live.map(l => ({ tag: 'live', what: `${l.plate}`, sub: l.nextTrip ? `Next loop, leaves ${hhmm(l.dep)}` : `${l.stops} stop${l.stops === 1 ? '' : 's'} away`, mins: Math.round(l.eta / 60), at: now + l.eta }));
+  for (const x of rows) { const u = relText(usualDelay('h_' + stop.id, matchDep(x.at - stop.t))); if (u) x.sub += ` · ${u}`; }
   for (const s of sched) {
     if (rows.length >= 6) break;
     if (rows.some(x => Math.abs(x.at - s.at) < 6 * 60)) continue; // probably the live bus already shown
-    rows.push({ tag: 'sched', what: 'Timetable', sub: `Leaves ${title(r.stops[0].name)} ${hhmm(s.dep)}`, mins: Math.round((s.at - now) / 60), at: s.at });
+    const u = relText(usualDelay('h_' + stop.id, s.dep));
+    rows.push({ tag: 'sched', what: 'Timetable', sub: `Leaves ${title(r.stops[0].name).replace(/ Pintu \w+$/, '')} ${hhmm(s.dep)}${u ? ` · ${u}` : ''}`, mins: Math.round((s.at - now) / 60), at: s.at });
   }
   rows.sort((a, b) => a.at - b.at);
   for (const x of rows) {
@@ -490,6 +543,7 @@ function updateToMrt() {
   }
   if (!rows.length) ul.innerHTML = '<li><div class="what eta-sub">Nothing more scheduled today.</div></li>';
 
+  updateRelNote();
   updateLiveBadge();
   if (next) checkAlert(`${next.id}|${state.buses.get(next.id)?.fix.tripId}|${state.stopId}`, next.eta,
     `${ROUTE} arriving in ${Math.max(0, Math.round(next.eta / 60))} min`,
@@ -537,8 +591,9 @@ function updateDepartures() {
     setBigEta(next.pred - now);
     $('etaTitle').textContent = next.bus
       ? (next.bus.atStation ? `${next.bus.plate} is waiting at the station` : `${next.bus.plate} is ${next.bus.stopsLeft} stop${next.bus.stopsLeft === 1 ? '' : 's'} from the station`)
-      : `Next departure from ${title(origin.name)}`;
-    $('etaSub').textContent = `Leaves ${hhmm(next.pred)}${next.late > 0 ? ` (${next.late} min late)` : ''} · home at ${title(home.name)} ~${hhmm(next.pred + home.t)}`
+      : `Next departure from ${title(origin.name).replace(/ Pintu \w+$/, "")}`;
+    const du = relText(usualDelay('d', next.dep));
+    $('etaSub').textContent = `Leaves ${hhmm(next.pred)}${next.late > 0 ? ` (${next.late} min late)` : du ? ` (${du})` : ''} · home at ${title(home.name)} ~${hhmm(next.pred + home.t)}`
       + (leaving ? ` · ${leaving.plate} is pulling out now` : '');
     if (next.bus && !next.bus.atStation) {
       const span = Math.max(2, Math.min(14.6, next.bus.kmLeft * 1.2)), pct = Math.max(0, Math.min(1, 1 - next.bus.kmLeft / span));
@@ -550,7 +605,7 @@ function updateDepartures() {
   }
 
   // list
-  $('listTitle').textContent = `Leaving ${title(origin.name)}`;
+  $('listTitle').textContent = `Leaving ${title(origin.name).replace(/ Pintu \w+$/, "")}`;
   const ul = $('arrivals'); ul.innerHTML = '';
   for (const x of rows) {
     if (x.pred < now - 30) continue;
@@ -558,9 +613,11 @@ function updateDepartures() {
     const tag = x.bus ? 'live' : 'sched';
     li.innerHTML = `<span class="tag ${tag}">${x.bus ? 'Live' : 'Sched'}</span><div class="what"><div></div><div class="eta-sub"></div></div><div class="when">${whenCell(Math.round((x.pred - now) / 60), x.pred)}</div>`;
     li.querySelector('.what div').textContent = x.bus ? `${x.bus.plate}${x.bus.atStation ? ' · at station' : ''}` : (x.day ? 'Tomorrow' : 'Timetable');
-    li.querySelector('.what .eta-sub').textContent = `Home ~${hhmm(x.pred + home.t)}${x.late > 0 ? ` · ${x.late} min late` : ''}`;
+    const du = relText(usualDelay('d', x.dep));
+    li.querySelector('.what .eta-sub').textContent = `Home ~${hhmm(x.pred + home.t)}${x.late > 0 ? ` · ${x.late} min late` : du ? ` · ${du}` : ''}`;
     ul.appendChild(li);
   }
+  updateRelNote();
   updateLiveBadge();
   if (next) checkAlert(`dep|${next.dep}|${next.day}`, next.pred - now,
     `${ROUTE} leaves in ${Math.max(0, Math.round((next.pred - now) / 60))} min`,
@@ -583,7 +640,86 @@ function syncMini() {
   $('miniKicker').textContent = $('etaKicker').textContent; $('miniTitle').textContent = $('etaTitle').textContent;
 }
 
+// ---------- reliability: learn how late each timetabled trip usually runs ----------
+// Samples are kept on this device only: { d: {depSecs: [[ymd, delaySec], ...]}, h_<stopId>: {...} }
+const REL_KEY = 'rel.' + ROUTE;
+let rel = store.get(REL_KEY, {});
+const klSecsOf = unix => (((unix + 8 * 3600) % 86400) + 86400) % 86400;
+function recordDelay(kind, actualSecs, offsetFromDep) {
+  // match to the timetabled departure this run most likely belongs to (from 5 min early to 25 min late)
+  const deps = todaysDepartures();
+  let best = null;
+  for (const d of deps) {
+    const delay = actualSecs - (d + offsetFromDep);
+    if (delay >= -300 && delay <= 1500 && (best == null || Math.abs(delay) < Math.abs(best.delay))) best = { d, delay };
+  }
+  if (!best) return;
+  const day = klDay(0).ymd, bucket = (rel[kind] ||= {}), arr = (bucket[best.d] ||= []);
+  if (arr.some(x => x[0] === day)) return;              // one sample per trip per day
+  arr.push([day, Math.round(best.delay)]);
+  if (arr.length > 12) arr.splice(0, arr.length - 12);
+  store.set(REL_KEY, rel);
+}
+function observeTrip(old, v, dist) {
+  const r = state.route;
+  if (!r || !old?.onRoute || old.dist == null || v.timestamp <= old.fix.timestamp) return;
+  const dt = v.timestamp - old.fix.timestamp;
+  if (dt > 600 || dist - old.dist > 4 || dist < old.dist) return;   // gap too big or not a forward move
+  // left Kwasa Sentral: back-date to when it was at the start of the loop
+  if (old.dist < 0.4 && dist >= 0.4 && dist < 2.5) recordDelay('d', klSecsOf(v.timestamp) - r.timeAt(dist), 0);
+  // passed the home stop: interpolate the moment it went by
+  const home = r.stops.find(x => x.id === state.stopId);
+  if (home && old.dist < home.dist && dist >= home.dist) {
+    const at = old.fix.timestamp + (home.dist - old.dist) / Math.max(1e-6, dist - old.dist) * dt;
+    recordDelay('h_' + home.id, klSecsOf(at), home.t);
+  }
+}
+function matchDep(secs) {   // nearest timetabled departure to a time
+  let best = null; for (const d of todaysDepartures()) if (best == null || Math.abs(d - secs) < Math.abs(best - secs)) best = d;
+  return best ?? secs;
+}
+function usualDelay(kind, dep) {
+  const arr = rel[kind]?.[((dep % 86400) + 86400) % 86400];
+  if (!arr || arr.length < 2) return null;
+  const v = arr.map(x => x[1]).sort((a, b) => a - b), mid = v.length >> 1;
+  return { min: Math.round((v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2) / 60), n: v.length };
+}
+function relText(u) {
+  if (!u) return '';
+  return Math.abs(u.min) <= 1 ? 'usually on time' : u.min > 0 ? `usually ${u.min} min late` : `usually ${-u.min} min early`;
+}
+const relSamples = () => Object.values(rel).reduce((n, b) => n + Object.values(b).reduce((m, a) => m + a.length, 0), 0);
+
+// ---------- service disruption banner ----------
+function updateRelNote() {
+  const n = relSamples();
+  $('relNote').textContent = n < 2
+    ? 'Bas Mana? learns how late each trip usually runs while the app is open. Hints like "usually 5 min late" appear after it has seen a trip on two days.'
+    : `Delay hints are learned on this phone from ${n} trip${n === 1 ? '' : 's'} seen so far. They improve the more you use the app.`;
+}
+
+function updateBanner() {
+  const el = $('banner'); if (!el || !state.route) return;
+  const now = klNow().secs, r = state.route, deps = todaysDepartures();
+  let msg = '', kind = 'warn';
+  if (state.feedFailSince && Date.now() - state.feedFailSince > 60e3) {
+    msg = `<b>Can't reach live bus data.</b> Check your internet connection. Times shown are from the timetable.`; kind = 'err';
+  } else if (state.lastFetch && deps.length) {
+    // a timetabled bus should be on the road now (left 3+ min ago and not yet finished its loop)
+    const shouldRun = deps.some(d => now - d >= 180 && now - d <= r.duration);
+    const liveNow = [...state.buses.values()].some(b => !b.lost && b.onRoute);
+    // silence we actually watched: since the last live bus this session, or since the app opened
+    const seenThisVisit = (state.lastLiveAt || 0) >= state.openedAt;
+    const silentMin = Math.round((Date.now() - Math.max(state.lastLiveAt || 0, state.openedAt)) / 60e3);
+    if (shouldRun && !liveNow && silentMin >= (seenThisVisit ? 15 : 5)) {
+      msg = `<b>${ROUTE} service may be disrupted.</b> No bus has shown up in the live feed for ${fmtMin(silentMin)}, though one should be running. Times shown are from the timetable.`;
+    }
+  }
+  el.hidden = !msg; el.className = 'banner glass ' + kind; if (msg) $('bannerText').innerHTML = msg;
+}
+
 function updateLiveBadge() {
+  updateBanner();
   syncMini();
   const el = $('liveStatus');
   el.classList.toggle('on', state.feedOk); el.classList.toggle('err', !state.feedOk && state.lastFetch === 0 ? false : !state.feedOk);
@@ -777,7 +913,7 @@ async function boot() {
     state.buses.set(f.id, { fix: f, onRoute, dist: onRoute ? proj.dist : null, lost: true, eta: null });
   }
   const ready = () => {
-    styleMap(); addRouteLayers(); renderStops();
+    styleMap(); addRouteLayers(); renderStops(); setTimeout(() => updateDaylight(true), 0);
     fitRoute(false);
     // cinematic intro: sweep in to the user's stop then settle on the route
     const s = boardingStop();
