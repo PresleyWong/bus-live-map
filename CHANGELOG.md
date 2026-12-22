@@ -7,7 +7,7 @@ Notable changes to Bas Mana?, newest first. Each release lists what users will n
 ### For users
 
 **New look**
-- The arrival time, clock time and whether the bus is late now come first. The app follows your phone's light or dark setting.
+- The arrival time, clock time and whether the bus is late now come first. The app, map included, follows your phone's light or dark setting.
 - It fits every screen, from small phones to tablets, and works with the phone held sideways.
 - Drag the panel up for more, or down for a small live card and a clear map.
 - "To the MRT" and "Going home" are side by side, and your stop stays visible beside the panel.
@@ -17,6 +17,9 @@ Notable changes to Bas Mana?, newest first. Each release lists what users will n
 - Tapping a direction changes it for that day only. The app goes back to choosing for you the next day.
 - The panel no longer repeats itself, and the route name fits on a phone.
 - **Help** under Options opens the user guide.
+- Set the alert to 5, 10 or 15 minutes with one tap.
+- The bus list is easier to read: "10 min" stays together, and only live buses carry a label.
+- Changing your stop starts at your current one, and says so when a search finds nothing.
 
 **More accurate**
 - See how late or early each live bus really is, and which trip it does next.
@@ -52,6 +55,7 @@ Notable changes to Bas Mana?, newest first. Each release lists what users will n
 - Timetable rows use each trip's own running time. Live arrival times don't, because that made them less accurate.
 - The timetable refresh runs daily and commits only real changes.
 - System fonts replace Google Fonts.
+- The map's dark colours follow `prefers-color-scheme` instead of the sun. In light mode the sun still sets the shadows.
 - The OpenStreetMap and OpenFreeMap credit is visible on the map, as their terms ask.
 - T801's default stop is now only a labelled example. Anyone who has never picked a stop is asked when the app opens, including current users.
 

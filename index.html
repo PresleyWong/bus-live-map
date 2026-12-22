@@ -92,11 +92,11 @@
     <div class="group" id="alertCard">
       <div class="row">
         <span class="ico ico-bell"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.5-2.5h-5A2.5 2.5 0 0 0 12 22m7-6V11a7 7 0 0 0-5.500-6.800V3a1.500 1.500 0 0 0-3 0v1.200A7 7 0 0 0 5 11v5l-2 2v1h18v-1z"/></svg></span>
-        <span class="row-txt"><span class="row-t" id="alertTitle">Arrival alert</span><span class="row-s" id="alertSub"></span></span>
+        <span class="row-txt"><span class="row-t" id="alertTitle">Arrival alert</span><span class="row-s" id="alertSub" aria-live="polite"></span></span>
         <button class="switch" id="btnAlert" aria-pressed="false" aria-labelledby="alertTitle"></button>
       </div>
       <div class="row" id="alertWhen" hidden>
-        <span class="row-txt"><span class="row-t"><span id="alertMin">5</span> min before</span></span>
+        <div class="seg presets" id="alertPresets" role="group" aria-label="Minutes before"><button data-min="5">5 min</button><button data-min="10">10 min</button><button data-min="15">15 min</button></div>
         <div class="stepper"><button id="minus" aria-label="Fewer minutes">−</button><button id="plus" aria-label="More minutes">+</button></div>
       </div>
       <div class="row alert-note" id="alertNote" hidden>
@@ -136,9 +136,10 @@
         <p>Arrival times and alerts will be for this stop. You can change it later.</p>
       </div>
       <div class="picker-head">
-        <input id="stopSearch" type="search" placeholder="Search for your home stop" aria-label="Search for your home stop" autocomplete="off">
+        <input id="stopSearch" type="search" placeholder="Search stops" aria-label="Search for your home stop" autocomplete="off">
         <button id="closePicker">Cancel</button>
       </div>
+      <p class="picker-note" id="pickerNote" role="status"></p>
       <ol class="stop-list" id="stopList"></ol>
     </div>
   </div>

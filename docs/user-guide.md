@@ -43,7 +43,7 @@ The big number is how long until the bus reaches your stop, or leaves the MRT if
 | **Live** | A live bus, but the app can't tell which timetabled trip it's on |
 | **Timetable** | No live bus for this trip yet, so this is the planned time |
 
-Pull the panel up to see the next few buses. **Live** rows are real buses and **Sched** rows are from the timetable.
+Pull the panel up to see the next few buses. Rows marked **Live** are real buses, and **Timetable** rows are planned times.
 
 Bus positions are usually 30 to 60 seconds old, so the app estimates where the bus is now.
 Traffic can still change things, so give yourself a minute or two.
@@ -52,7 +52,8 @@ Traffic can still change things, so give yourself a minute or two.
 
 1. Turn on **Arrival alert** (or **Departure alert** when going home).
 2. Allow notifications if your phone asks.
-3. Choose how early you want it, from 1 to 30 minutes. On a small phone, pull the panel up to see this.
+3. Choose how early you want it: tap **5**, **10** or **15 min**, or use **−** and **+** for any time from 1 to 30 minutes. On a small phone,
+   pull the panel up to see this.
 4. When it goes off, tap **Got it**. That turns the alert off, so turn it on again for your next bus.
 
 > **Keep the app open.** Alerts can't reach you once the app is fully closed, and may stop if it stays in the background for long.
@@ -68,6 +69,7 @@ The map shows the next bus, in orange, together with the stop you board at. It k
 
 - **Pull the panel down** for a small live card and more map. Tap the card to bring the panel back.
 - The buttons on the right, from top to bottom: full map, 3D or flat view, follow the next bus, go to your stop, show the whole route.
+- The map is light or dark to match your phone's setting, like the rest of the app.
 - A bus marked **seen 5 min ago** has stopped sending its position, often because it's resting between trips.
 
 ## Something not working?

@@ -121,15 +121,17 @@ a.row:focus-visible { outline-offset: -3px; }
 .alert-note { font-size: 14px; }
 .alert-note svg { flex: none; color: var(--orange); }
 .text-btn { flex: none; min-width: 44px; min-height: 44px; color: var(--link); font-weight: 600; }
-.stepper { display: flex; border-radius: 9px; background: var(--fill); }
-.stepper button { width: 50px; height: 44px; font-size: 21px; }
+.row .presets { flex: 1; min-width: 0; grid-template-columns: repeat(3, 1fr); margin: 0; }
+.stepper { flex: none; display: flex; border-radius: 9px; background: var(--fill); }
+.stepper button { width: 48px; height: 48px; font-size: 21px; }
 .stepper button + button { border-left: .5px solid var(--line); }
 
 .more h3 { margin: 18px 14px 6px; font-size: 14px; font-weight: 600; color: var(--mute); }
-.arrivals .tag { flex: none; min-width: 48px; padding: 3px 0; border-radius: 6px; text-align: center; font-size: 12px; font-weight: 600; background: var(--fill); color: var(--mute); }
-.arrivals .tag.live { justify-content: center; font-size: 12px; color: var(--ok-text); }
+.arrivals .what-t { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.arrivals .tag { padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; background: rgba(52, 199, 89, .15); color: var(--ok-text); }
 .arrivals .what { flex: 1; min-width: 0; }
 .arrivals .when { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.arrivals .unit { font-size: 14px; }
 .arrivals .when small { display: block; color: var(--mute); font-size: 12px; font-weight: 400; }
 .note, .fine { margin: 0 14px 12px; color: var(--mute); font-size: 13px; }
 .install, .arrive-card button, .pop-btn { min-height: 44px; border-radius: 12px; background: #0066d6; color: #fff; font-weight: 600; }
@@ -172,6 +174,8 @@ a.row:focus-visible { outline-offset: -3px; }
 .picker-head input { flex: 1; min-width: 0; height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--fill); color: var(--ink); font: inherit; font-size: 17px; }
 .picker-head input::placeholder { color: var(--mute); opacity: 1; }
 .picker-head button { min-width: 44px; color: var(--link); }
+.picker-note { margin: 12px 14px 0; color: var(--mute); font-size: 14px; }
+.picker-note.none { color: var(--ink); font-size: 16px; }
 .stop-list { list-style: none; margin: 12px 0 calc(12px + var(--safe-b)); padding: 0; overflow-y: auto; border-radius: 12px; background: var(--card); }
 .stop-list li button { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 50px; padding: 8px 14px; text-align: left; }
 .stop-list li + li button { border-top: .5px solid var(--line); }

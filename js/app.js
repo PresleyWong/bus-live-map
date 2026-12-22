@@ -57,7 +57,15 @@ const hhmm = s => { s = ((s % 86400) + 86400) % 86400; const h = Math.floor(s / 
   return `${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`; };
 const fmtMin = m => { m = Math.max(0, Math.round(m)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h ${m % 60}m`; };
 // list cell: minutes when soon, otherwise the clock time
-const whenCell = (mins, at) => mins < 60 ? `${Math.max(0, mins)}<small>min · ${hhmm(at)}</small>` : `${hhmm(at).replace(' ', '<small style="display:inline"> ')}</small><small>in ${fmtMin(mins)}</small>`;
+const whenCell = (mins, at) => mins < 1 ? `Now<small>${hhmm(at)}</small>`
+  : mins < 60 ? `${mins}<span class="unit"> min</span><small>${hhmm(at)}</small>`
+  : `${hhmm(at).replace(' ', '<span class="unit"> ')}</span><small>in ${fmtMin(mins)}</small>`;
+function arrivalRow(live, what, sub, mins, at) {
+  const li = document.createElement('li');
+  li.innerHTML = `<div class="what"><div class="what-t"><span></span>${live ? '<span class="tag">Live</span>' : ''}</div><div class="eta-sub"></div></div><div class="when">${whenCell(mins, at)}</div>`;
+  li.querySelector('.what-t span').textContent = what; li.querySelector('.eta-sub').textContent = sub;
+  return li;
+}
 // Clock time and punctuality beside the big number. `late` is minutes, or null when there is no live bus.
 function setArrival(sec, late) {
   const st = $('etaStatus');
@@ -82,10 +90,12 @@ const map = new maplibregl.Map({
   maxPitch: 78, attributionControl: false, antialias: true,
 });
 map.addControl(new maplibregl.AttributionControl({ compact: false }), 'bottom-left');
+map.once('style.load', () => styleMap()); // before the first tiles, so a dark phone doesn't flash a light map
 if (DEBUG) window.__map = map;
 
-// ---------- day / night map ----------
-// The base style (OpenFreeMap liberty) is a daytime style. At night we re-tint it; by day we restore the originals.
+// ---------- light / dark map ----------
+// The base style (OpenFreeMap liberty) is a light style. When the phone is set to dark we re-tint it, so the map matches the panel.
+const darkPhone = matchMedia('(prefers-color-scheme: dark)');
 const themed = [];   // { id, prop, layout, day, night }
 function themeProp(id, prop, night, layout = false) {
   try {
@@ -125,6 +135,7 @@ function styleMap() {
   }
   updateDaylight(true);
   setInterval(() => updateDaylight(), 60e3);
+  darkPhone.addEventListener('change', () => updateDaylight(true));
 }
 
 // ?time=18:45 previews the map at another time of day (KL time)
@@ -136,7 +147,9 @@ function sunNow() {
   return sunPosition(ms, c.lat, c.lon);
 }
 function updateDaylight(force = false) {
-  const sun = sunNow(), f = daylight(sun.alt), isDay = f >= 0.5;
+  // Light: shadows follow the real sun, held above the horizon. Dark: always a night scene with lit windows.
+  const isDay = !darkPhone.matches, real = sunNow();
+  const sun = { az: real.az, alt: isDay ? Math.max(real.alt, 0.35) : Math.min(real.alt, -0.2) }, f = daylight(sun.alt);
   state.sun = sun; state.daylight = f;
   if (force || isDay !== state.isDay) {
     state.isDay = isDay;
@@ -275,7 +288,7 @@ function openStopPopup(id, lngLat) {
   const el = document.createElement('div');
   el.innerHTML = `<div class="pop-name"></div>`;
   el.firstChild.textContent = title(s.name);
-  if (id !== state.stopId || !state.stopChosen) {
+  if (id !== state.route.stops[0].id && (id !== state.stopId || !state.stopChosen)) {
     const b = document.createElement('button'); b.className = 'pop-btn'; b.textContent = 'Set as my stop';
     b.onclick = () => { setStop(id); popup.remove(); };
     el.appendChild(b);
@@ -368,8 +381,8 @@ async function loadRoute() {
     state.landmarks = window.BLM_LANDMARKS || (ROUTE === 'T801' ? await (await fetch('data/landmarks.json')).json() : null);
   } catch { state.landmarks = null; }
   const saved = store.get('stop.' + ROUTE, null);
-  state.stopChosen = state.route.stops.some(s => s.id === saved);
-  state.stopId = state.stopChosen ? saved : (EXAMPLE_STOP[ROUTE] || state.route.stops[0].id);
+  state.stopChosen = saved !== state.route.stops[0].id && state.route.stops.some(s => s.id === saved); // the MRT end can't be the home stop
+  state.stopId = state.stopChosen ? saved : (EXAMPLE_STOP[ROUTE] || state.route.stops[1].id);
   $('routeBadge').textContent = ROUTE;
   $('routeName').textContent = SHORT_NAME[ROUTE] || title(state.data.name);
 }
@@ -629,21 +642,16 @@ function updateToMrt() {
   // list
   $('listTitle').textContent = `Buses to ${title(stop.name)}`;
   const ul = $('arrivals'); ul.innerHTML = '';
-  const rows = live.map(l => ({ tag: 'live', what: `${l.plate}`, dep: l.dep, sub: l.nextTrip ? `Next loop, leaves ${hhmm(l.leaves)}` : `${l.stops} stop${l.stops === 1 ? '' : 's'} away${l.late ? ` · ${l.late}` : ''}`, late: l.late, mins: Math.round(l.eta / 60), at: now + l.eta }));
+  const rows = live.map(l => ({ live: true, what: `${l.plate}`, dep: l.dep, sub: l.nextTrip ? `Next loop, leaves ${hhmm(l.leaves)}` : `${l.stops} stop${l.stops === 1 ? '' : 's'} away${l.late ? ` · ${l.late}` : ''}`, late: l.late, mins: Math.round(l.eta / 60), at: now + l.eta }));
   for (const x of rows) { const u = !x.late && relText(usualDelay('h_' + stop.id, x.dep ?? matchDep(x.at - stop.t))); if (u) x.sub += ` · ${u}`; }
   for (const s of sched) {
     if (rows.length >= 6) break;
     if (covered(s)) continue;
     const u = relText(usualDelay('h_' + stop.id, s.dep));
-    rows.push({ tag: 'sched', what: 'Timetable', sub: `Leaves ${title(r.stops[0].name).replace(/ Pintu \w+$/, '')} ${hhmm(s.dep)}${u ? ` · ${u}` : ''}`, mins: Math.round((s.at - now) / 60), at: s.at });
+    rows.push({ live: false, what: 'Timetable', sub: `Leaves ${title(r.stops[0].name).replace(/ Pintu \w+$/, '')} ${hhmm(s.dep).replace(' ', '\u00a0')}${u ? ` · ${u}` : ''}`, mins: Math.round((s.at - now) / 60), at: s.at });
   }
   rows.sort((a, b) => a.at - b.at);
-  for (const x of rows) {
-    const li = document.createElement('li');
-    li.innerHTML = `<span class="tag ${x.tag}">${x.tag === 'live' ? 'Live' : 'Sched'}</span><div class="what"><div></div><div class="eta-sub"></div></div><div class="when">${whenCell(x.mins, x.at)}</div>`;
-    li.querySelector('.what div').textContent = x.what; li.querySelector('.what .eta-sub').textContent = x.sub;
-    ul.appendChild(li);
-  }
+  for (const x of rows) ul.appendChild(arrivalRow(x.live, x.what, x.sub, x.mins, x.at));
   if (!rows.length) ul.innerHTML = '<li><div class="what eta-sub">Nothing more scheduled today.</div></li>';
 
   updateRelNote();
@@ -715,13 +723,9 @@ function updateDepartures() {
   const ul = $('arrivals'); ul.innerHTML = '';
   for (const x of rows) {
     if (x.pred < now - 30) continue;
-    const li = document.createElement('li');
-    const tag = x.bus ? 'live' : 'sched';
-    li.innerHTML = `<span class="tag ${tag}">${x.bus ? 'Live' : 'Sched'}</span><div class="what"><div></div><div class="eta-sub"></div></div><div class="when">${whenCell(Math.round((x.pred - now) / 60), x.pred)}</div>`;
-    li.querySelector('.what div').textContent = x.bus ? `${x.bus.plate}${x.bus.atStation ? ' · at station' : ''}` : (x.day ? 'Tomorrow' : 'Timetable');
     const du = relText(usualDelay('d', x.dep));
-    li.querySelector('.what .eta-sub').textContent = `Home ~${hhmm(x.homeAt)}${x.late > 0 ? ` · ${x.late} min late` : du ? ` · ${du}` : ''}`;
-    ul.appendChild(li);
+    ul.appendChild(arrivalRow(!!x.bus, x.bus ? `${x.bus.plate}${x.bus.atStation ? ' · at station' : ''}` : (x.day ? 'Tomorrow' : 'Timetable'),
+      `Home ~${hhmm(x.homeAt)}${x.late > 0 ? ` · ${x.late} min late` : du ? ` · ${du}` : ''}`, Math.round((x.pred - now) / 60), x.pred));
   }
   updateRelNote();
   updateLiveBadge();
@@ -921,13 +925,14 @@ function notifyProblem() {
 function renderAlertUi() {
   const home = state.route && tripDir() === 'home';
   $('btnAlert').setAttribute('aria-pressed', state.alertOn);
-  $('alertMin').textContent = state.alertMin;
+  for (const b of $('alertPresets').children) b.setAttribute('aria-pressed', +b.dataset.min === state.alertMin);
   $('alertWhen').hidden = !state.alertOn;
   $('alertTitle').textContent = home ? 'Departure alert' : 'Arrival alert';
   const problem = state.alertOn ? notifyProblem() : '';
-  $('alertSub').textContent = !state.alertOn ? 'Off' : `${state.alertMin} min before${problem ? '' : '. Keep app open.'}`;
   $('alertNote').hidden = !problem;
-  if ($('alertNoteText').textContent !== problem) $('alertNoteText').textContent = problem; // unchanged text would be read out again
+  const say = (el, text) => { if (el.textContent !== text) el.textContent = text; }; // unchanged text would be read out again
+  say($('alertSub'), !state.alertOn ? 'Off' : `${state.alertMin} min before${problem ? '' : '. Keep app open.'}`);
+  say($('alertNoteText'), problem);
   $('btnAllow').hidden = !problem || !('Notification' in window) || Notification.permission !== 'default';
 }
 
@@ -946,7 +951,7 @@ function buildPicker() {
     if (q && !s.name.toLowerCase().includes(q)) return;
     const li = document.createElement('li');
     if (s.id === state.stopId && state.stopChosen) li.className = 'sel';
-    li.innerHTML = `<button><span class="pin"></span><span class="nm"></span><span class="mins">+${Math.round(s.t / 60)} min</span></button>`;
+    li.innerHTML = `<button><span class="pin"></span><span class="nm"></span><span class="mins">${Math.round(s.t / 60)} min</span></button>`;
     li.querySelector('.nm').textContent = title(s.name);
     li.querySelector('button').onclick = () => {
       setStop(s.id); closePicker();
@@ -954,6 +959,11 @@ function buildPicker() {
     };
     list.appendChild(li);
   });
+  const none = !list.children.length, note = $('pickerNote');
+  list.hidden = none; note.classList.toggle('none', none);
+  const text = none ? `No stop matches "${$('stopSearch').value.trim()}". Try a shorter word.`
+    : `Times are the ride from ${title(state.route.stops[0].name).replace(/ Pintu \w+$/, '')}.`;
+  if (note.textContent !== text) note.textContent = text; // unchanged text would be read out again
 }
 
 // While a dialog is open, the page behind it can't be reached by keyboard or screen reader.
@@ -974,6 +984,7 @@ function openPicker() {
   $('stopSearch').value = ''; buildPicker();
   // Focus the heading, or Cancel, rather than the search box: that would bring up the phone's keyboard over the list.
   setDialog('picker', true, first ? 'pickerTitle' : 'closePicker');
+  $('stopList').querySelector('.sel')?.scrollIntoView({ block: 'center' });
 }
 const closePicker = () => setDialog('picker', false);
 
@@ -1123,8 +1134,10 @@ function wireUi() {
     updateEta();
   };
   $('btnAllow').onclick = async () => { await askNotifications(); renderAlertUi(); };
-  $('minus').onclick = () => { state.alertMin = Math.max(1, state.alertMin - 1); store.set('alertMin', state.alertMin); renderAlertUi(); };
-  $('plus').onclick = () => { state.alertMin = Math.min(30, state.alertMin + 1); store.set('alertMin', state.alertMin); renderAlertUi(); };
+  const setAlertMin = m => { state.alertMin = Math.max(1, Math.min(30, m)); store.set('alertMin', state.alertMin); renderAlertUi(); };
+  $('minus').onclick = () => setAlertMin(state.alertMin - 1);
+  $('plus').onclick = () => setAlertMin(state.alertMin + 1);
+  for (const b of $('alertPresets').children) b.onclick = () => setAlertMin(+b.dataset.min);
   $('arriveOk').onclick = () => { setDialog('arrive', false); setAlert(false); };
   $('arrive').onkeydown = e => { if (e.key === 'Escape') $('arriveOk').click(); };
   $('wakeLock').checked = store.get('wake', true);
@@ -1150,7 +1163,7 @@ async function boot() {
     state.buses.set(f.id, { ...locate(f, null), lost: true });
   }
   const ready = () => {
-    styleMap(); addRouteLayers(); renderStops(); setTimeout(() => updateDaylight(true), 0);
+    addRouteLayers(); renderStops(); setTimeout(() => updateDaylight(true), 0);
     padMap(); map.on('resize', () => { padMap(); keepBusInView(); }); // the map's own event: by then it has its new size
     fitRoute(false);
     state.mapReady = true;
