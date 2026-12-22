@@ -38,6 +38,7 @@ Bus location and time accuracy. Figures come from 14 minutes of the live feed re
 - **Alerts that did not repeat on later days** for the same departure.
 - Live updates could stop for good if one request never finished.
 - Buses reporting a broken clock are ignored.
+- An installed app could stay stuck on old files after an update.
 - A crash when the page became visible before the route had loaded.
 
 ### Changed
