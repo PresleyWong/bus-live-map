@@ -15,7 +15,7 @@ const TRACK_GAP_S = 240;     // after a longer silence the previous position no 
 const LOST_KEEP_S = 20 * 60; // how long to keep a bus that left the feed
 const FEED = cat => `https://api.data.gov.my/gtfs-realtime/vehicle-position/prasarana/?category=${cat}`;
 const STYLE = 'https://tiles.openfreemap.org/styles/liberty';
-const DEFAULT_STOP = { T801: '12003190' }; // Mahogany Residences
+const EXAMPLE_STOP = { T801: '12003190' }; // Mahogany Residences: shown, and labelled as an example, until a stop is chosen
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem('blm.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -30,7 +30,8 @@ const state = {
   lastFetch: 0, feedOk: false,
   alertOn: store.get('alertOn', false), alertMin: store.get('alertMin', 5),
   alerted: new Set(store.get('alerted', [])),
-  follow: false, view3d: store.get('view3d', true),
+  follow: false, framing: true,              // framing: keep the next bus and your stop in view until the map is moved by hand
+  mapReady: false, view3d: store.get('view3d', true),
   trip: store.get('trip', 'auto'),           // 'auto' | 'mrt' | 'home'
   nextBusId: null,
   lastLiveAt: store.get('lastLive.' + ROUTE, 0),
@@ -161,6 +162,16 @@ function updateDaylight(force = false) {
 
 const empty = { type: 'FeatureCollection', features: [] };
 
+// Rounded orange tag that stretches to fit the text, drawn at twice its size for sharp edges.
+function addBusTag() {
+  const w = 56, h = 48, r = 18, c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.fillStyle = '#ff9500'; g.strokeStyle = '#ffffff'; g.lineWidth = 4;
+  g.beginPath(); g.moveTo(r + 2, 2); g.arcTo(w - 2, 2, w - 2, h - 2, r); g.arcTo(w - 2, h - 2, 2, h - 2, r); g.arcTo(2, h - 2, 2, 2, r); g.arcTo(2, 2, w - 2, 2, r); g.closePath();
+  g.fill(); g.stroke();
+  map.addImage('bus-tag', g.getImageData(0, 0, w, h), { pixelRatio: 2, stretchX: [[22, 34]], stretchY: [[22, 26]], content: [14, 8, 42, 40] });
+}
+
 function addRouteLayers() {
   const r = state.route;
   map.addSource('route', { type: 'geojson', data: r.geojsonLine(), lineMetrics: true });
@@ -201,10 +212,14 @@ function addRouteLayers() {
   map.addLayer({ id: 'bus-body', type: 'fill-extrusion', source: 'buses',
     paint: { 'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-height': ['get', 'top'], 'fill-extrusion-base': ['get', 'base'],
              'fill-extrusion-opacity': 1, 'fill-extrusion-vertical-gradient': true } });
+  addBusTag();
   map.addLayer({ id: 'bus-labels', type: 'symbol', source: 'bus-points',
-    layout: { 'text-field': ['get', 'label'], 'text-size': 12, 'text-offset': ['interpolate', ['linear'], ['zoom'], 13, ['literal', [0, -1.4]], 15.5, ['literal', [0, -2]], 18, ['literal', [0, -4.5]], 21, ['literal', [0, -12]]], 'text-anchor': 'bottom', 'text-font': ['Noto Sans Bold'],
+    layout: { 'icon-image': ['case', ['get', 'next'], 'bus-tag', ''], 'icon-text-fit': 'both', 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+              'symbol-sort-key': ['case', ['get', 'next'], 1, 0],
+              'text-field': ['get', 'label'], 'text-size': 12, 'text-offset': ['interpolate', ['linear'], ['zoom'], 13, ['literal', [0, -1.4]], 15.5, ['literal', [0, -2]], 18, ['literal', [0, -4.5]], 21, ['literal', [0, -12]]], 'text-anchor': 'bottom', 'text-font': ['Noto Sans Bold'],
               'text-allow-overlap': true, 'text-ignore-placement': true },
-    paint: { 'text-color': '#ffffff', 'text-halo-color': ['case', ['get', 'next'], '#8a4b00', '#5a4630'], 'text-halo-width': 2.2 } });
+    paint: { 'text-color': ['case', ['get', 'next'], '#1c1c1e', '#ffffff'],
+             'text-halo-color': ['case', ['get', 'next'], 'rgba(255, 149, 0, 0)', '#5a4630'], 'text-halo-width': 2.2 } });
 
   // Detailed 3D landmarks (Mahogany Residences, MRT Kwasa Sentral + viaduct and train).
   if (window.THREE && state.landmarks) {
@@ -232,6 +247,8 @@ function addRouteLayers() {
     map.on('mouseleave', l, () => map.getCanvas().style.cursor = '');
   }
   map.on('dragstart', () => setFollow(false));
+  // moved by hand (not by the app): leave the view alone from now on
+  for (const ev of ['dragstart', 'zoomstart', 'rotatestart', 'pitchstart']) map.on(ev, e => { if (e.originalEvent) state.framing = false; });
 }
 
 function renderStops() {
@@ -250,11 +267,11 @@ function renderStops() {
 let popup;
 function openStopPopup(id, lngLat) {
   const s = state.route.stops.find(x => x.id === id);
-  popup?.remove();
+  popup?.remove(); state.framing = false;
   const el = document.createElement('div');
   el.innerHTML = `<div class="pop-name"></div>`;
   el.firstChild.textContent = title(s.name);
-  if (id !== state.stopId) {
+  if (id !== state.stopId || !state.stopChosen) {
     const b = document.createElement('button'); b.className = 'pop-btn'; b.textContent = 'Set as my stop';
     b.onclick = () => { setStop(id); popup.remove(); };
     el.appendChild(b);
@@ -324,7 +341,7 @@ function frame(ts) {
   if (state.bus3d) {
     const z = map.getZoom(), scale = Math.max(1, Math.min(12, 2 ** (17.8 - z)));
     state.bus3d.update([...state.buses].filter(([, b]) => b.render).map(([id, b]) =>
-      ({ id, lon: b.render.lon, lat: b.render.lat, bearing: b.render.bearing, scale, lost: !!b.lost })));
+      ({ id, lon: b.render.lon, lat: b.render.lat, bearing: b.render.bearing, scale, lost: !!b.lost, next: id === state.nextBusId })));
   } else map.getSource('buses').setData(bodies);
   map.getSource('bus-points').setData(points);
   if (state.follow) {
@@ -347,7 +364,8 @@ async function loadRoute() {
     state.landmarks = window.BLM_LANDMARKS || (ROUTE === 'T801' ? await (await fetch('data/landmarks.json')).json() : null);
   } catch { state.landmarks = null; }
   const saved = store.get('stop.' + ROUTE, null);
-  state.stopId = state.route.stops.some(s => s.id === saved) ? saved : (DEFAULT_STOP[ROUTE] || state.route.stops[0].id);
+  state.stopChosen = state.route.stops.some(s => s.id === saved);
+  state.stopId = state.stopChosen ? saved : (EXAMPLE_STOP[ROUTE] || state.route.stops[0].id);
   $('routeBadge').textContent = ROUTE;
   $('routeName').textContent = title(state.data.name);
 }
@@ -469,8 +487,8 @@ function updateEta() {
   const dir = tripDir();
   renderJourney();
   renderAlertUi();
-  if (dir === 'home') return updateDepartures();
-  updateToMrt();
+  if (dir === 'home') updateDepartures(); else updateToMrt();
+  keepBusInView();
 }
 
 // ---------- journey card: From -> To, with a swap button ----------
@@ -486,12 +504,15 @@ function renderJourney() {
   const fill = (el, stop, label) => {
     el.dataset.kind = stop.kind;
     el.querySelector('.jr-ico').innerHTML = stop.icon;
-    el.querySelector('.jr-label').textContent = label;
+    const example = stop.kind === 'home' && !state.stopChosen;
+    el.querySelector('.jr-label').textContent = example ? `${label} (example)` : label;
+    el.querySelector('.jr-edit').textContent = example ? 'Set your stop' : 'Change';
     el.querySelector('.jr-name').textContent = stop.name;
     el.querySelector('.jr-edit').hidden = stop.kind !== 'home';
     el.disabled = stop.kind !== 'home';
-    el.setAttribute('aria-label', `${label} ${stop.name}${stop.kind === 'home' ? '. Tap to change your home stop' : ''}`);
+    el.setAttribute('aria-label', `${label} ${stop.name}${example ? ', an example. Tap to set your stop' : stop.kind === 'home' ? '. Tap to change your home stop' : ''}`);
   };
+  document.body.classList.toggle('no-stop', !state.stopChosen);
   fill($('jrA'), from, 'Board at'); fill($('jrB'), to, 'Get off at');
   $('segMrt').setAttribute('aria-pressed', dir === 'mrt'); $('segHome').setAttribute('aria-pressed', dir === 'home');
   $('autoDir').checked = state.trip === 'auto';
@@ -505,7 +526,7 @@ function setTrip(trip) {
   const before = tripDir();
   state.trip = trip; store.set('trip', trip);
   updateEta(); renderStops();
-  if (tripDir() !== before) flyToStop();
+  if (tripDir() !== before) frameBusAndStop();
 }
 
 function boardingStop() {
@@ -685,15 +706,26 @@ function updateDepartures() {
     `${next.bus ? next.bus.plate : 'The next bus'} leaves ${title(origin.name)} at ${hhmm(next.pred)}`, `min until it leaves ${title(origin.name)}`, next.bus?.plate || ROUTE);
 }
 
-// Full-map view: frame the next bus together with the stop you board at.
+// The default view: the next bus together with the stop you board at, or just the stop when no live bus is coming.
+const nextBusPoint = () => { const b = state.buses.get(state.nextBusId), p = b?.render || b?.fix; return p && [p.lon, p.lat]; };
 function frameBusAndStop() {
-  const s = boardingStop(), b = state.buses.get(state.nextBusId);
-  if (!s) return;
-  setFollow(false);
-  if (!b?.render) { map.easeTo({ center: [s.lon, s.lat], zoom: 15.5, duration: 1200 }); return; }
-  const bounds = new maplibregl.LngLatBounds([s.lon, s.lat], [s.lon, s.lat]).extend([b.render.lon, b.render.lat]);
-  map.fitBounds(bounds, { padding: { top: 110, bottom: 40, left: 50, right: 90 }, maxZoom: 16.5,
-    pitch: state.view3d ? 55 : 0, bearing: map.getBearing(), duration: 1600 });
+  const s = boardingStop(), bus = nextBusPoint();
+  if (!s || !state.mapReady) return;
+  setFollow(false); state.framing = true; state.framedBus = bus ? state.nextBusId : null;
+  const pitch = state.view3d ? 55 : 0, had = map.getPadding(), panel = panelPadding() || had;
+  if (!bus) { map.flyTo({ center: [s.lon, s.lat], zoom: 15.5, pitch, padding: panel, duration: 1600 }); return; }
+  // fitBounds adds this to the padding the map already has, which is out of date if the panel has since grown or shrunk
+  map.fitBounds(new maplibregl.LngLatBounds([s.lon, s.lat], [s.lon, s.lat]).extend(bus), {
+    padding: { top: 100, bottom: 24 + panel.bottom - had.bottom, left: 60 + panel.left - had.left, right: 100 }, maxZoom: 16.5,
+    pitch, bearing: map.getBearing(), duration: 1600 });
+}
+
+// Frame them again when another bus becomes the next one, or when either has slipped out of the visible part of the map.
+function keepBusInView() {
+  const s = boardingStop(), bus = nextBusPoint(), panel = panelPadding();
+  if (!state.mapReady || !state.framing || state.follow || !s || !bus || !panel) return;
+  const visible = p => { const { x, y } = map.project(p); return x > panel.left + 20 && x < innerWidth - 60 && y > 70 && y < innerHeight - panel.bottom - 10; };
+  if (state.framedBus !== state.nextBusId || !visible(bus) || !visible([s.lon, s.lat])) frameBusAndStop();
 }
 
 function syncMini() {
@@ -818,9 +850,15 @@ async function notify(titleText, body) {
   navigator.vibrate?.([300, 120, 300, 120, 600]);
 }
 
+let shownAlert = null; // the bus the open pop-up is about
 function checkAlert(key, etaSec, titleText, bodyText, unitText, plate) {
   if (!state.alertOn || etaSec == null) return;
+  if (!$('arrive').hidden) { // already alerted: keep the number current, and leave later buses alone
+    if (key === shownAlert) $('arriveNum').textContent = Math.max(0, Math.round(etaSec / 60));
+    return;
+  }
   if (etaSec <= state.alertMin * 60 + 20 && etaSec >= -30 && !state.alerted.has(key)) {
+    shownAlert = key;
     state.alerted.add(key); store.set('alerted', [...state.alerted].slice(-30));
     chime();
     notify(titleText, bodyText);
@@ -838,57 +876,99 @@ async function syncWakeLock() {
   } catch { wakeLock = null; }
 }
 
+async function askNotifications() {
+  if (!('Notification' in window) || Notification.permission !== 'default') return;
+  try { await Notification.requestPermission(); } catch { /* old browsers */ }
+}
+
+/** Why a notification can't reach this user, or '' when it can. */
+function notifyProblem() {
+  if (!('Notification' in window)) {
+    return /iPhone|iPad/.test(navigator.userAgent) ? 'No notifications here. Keep the app on screen, or add it to your Home Screen and open it from there.'
+      : 'This browser can\'t show notifications. Keep the app on screen.';
+  }
+  if (Notification.permission === 'denied') return 'Notifications are blocked. Keep the app on screen, or allow them in settings.';
+  if (Notification.permission === 'default') return 'Notifications are off. Keep the app on screen, or allow them.';
+  return '';
+}
+
 function renderAlertUi() {
   const home = state.route && tripDir() === 'home';
   $('btnAlert').setAttribute('aria-pressed', state.alertOn);
   $('alertMin').textContent = state.alertMin;
   $('alertWhen').hidden = !state.alertOn;
   $('alertTitle').textContent = home ? 'Departure alert' : 'Arrival alert';
-  $('alertSub').textContent = !state.alertOn ? 'Off' : `${state.alertMin} min before it ${home ? 'leaves the MRT' : 'reaches your stop'}`;
+  const problem = state.alertOn ? notifyProblem() : '';
+  $('alertSub').textContent = !state.alertOn ? 'Off' : `${state.alertMin} min before${problem ? '' : '. Keep app open.'}`;
+  $('alertNote').hidden = !problem;
+  if ($('alertNoteText').textContent !== problem) $('alertNoteText').textContent = problem; // unchanged text would be read out again
+  $('btnAllow').hidden = !problem || !('Notification' in window) || Notification.permission !== 'default';
 }
 
 // ---------- UI ----------
 function setStop(id) {
-  state.stopId = id; store.set('stop.' + ROUTE, id);
-  const s = state.route.stops.find(x => x.id === id);
+  state.stopId = id; state.stopChosen = true; store.set('stop.' + ROUTE, id);
   renderStops(); updateEta();
 }
 
 function buildPicker() {
   const list = $('stopList'), q = $('stopSearch').value.trim().toLowerCase();
   list.innerHTML = '';
-  const seen = new Set();
-  state.route.stops.forEach((s, i) => {
+  const seen = new Set([state.route.stops[0].id]); // the MRT end of the trip is fixed, so it can't be the home stop
+  state.route.stops.forEach(s => {
     if (seen.has(s.id)) return; seen.add(s.id);
     if (q && !s.name.toLowerCase().includes(q)) return;
     const li = document.createElement('li');
-    if (s.id === state.stopId) li.className = 'sel';
+    if (s.id === state.stopId && state.stopChosen) li.className = 'sel';
     li.innerHTML = `<button><span class="pin"></span><span class="nm"></span><span class="mins">+${Math.round(s.t / 60)} min</span></button>`;
     li.querySelector('.nm').textContent = title(s.name);
     li.querySelector('button').onclick = () => {
-      setStop(s.id); $('picker').hidden = true;
-      flyToStop();
+      setStop(s.id); closePicker();
+      frameBusAndStop();
     };
     list.appendChild(li);
   });
 }
 
+let pickerOpener = null;
+function openPicker() {
+  const first = !state.stopChosen;
+  pickerOpener = document.activeElement;
+  $('pickerIntro').hidden = !first; $('closePicker').textContent = first ? 'Skip' : 'Cancel';
+  $('stopSearch').value = ''; buildPicker();
+  $('picker').hidden = false;
+  for (const el of document.querySelectorAll('#map, .topbar, .fab-col, #sheet')) el.inert = true;
+  // Focus the heading, or Cancel, rather than the search box: that would bring up the phone's keyboard over the list.
+  $(first ? 'pickerTitle' : 'closePicker').focus({ preventScroll: true });
+}
+function closePicker() {
+  $('picker').hidden = true;
+  for (const el of document.querySelectorAll('#map, .topbar, .fab-col, #sheet')) el.inert = false;
+  pickerOpener?.focus?.({ preventScroll: true });
+}
+
 function flyToStop() {
   const s = boardingStop();
-  setFollow(false);
+  setFollow(false); state.framing = false;
   map.flyTo({ center: [s.lon, s.lat], zoom: 16.4, pitch: state.view3d ? 62 : 0, bearing: map.getBearing() + 40, duration: 2200, essential: true });
 }
 
 // Tablets, desktops and phones held sideways show the panel at the side (same query as in app.css).
 const sideLayout = matchMedia('(min-width: 700px), (orientation: landscape) and (max-height: 500px)');
 
-// Keep stops and buses centred in the part of the map the panel does not cover.
-function padMap(duration = 0) {
+/** The part of the map the panel covers, or null while the open list covers it for a moment. */
+function panelPadding() {
   const sheet = $('sheet'), mini = sheet.classList.contains('mini'), side = sideLayout.matches;
-  if (!side && sheet.classList.contains('open')) return;   // the list covers the map only for a moment
+  if (!side && sheet.classList.contains('open')) return null;
   const box = sheet.getBoundingClientRect();
   const beside = side && (!mini || innerHeight <= 500);   // on a short screen even the small card is best avoided sideways
-  const padding = { top: 0, right: 0, left: beside ? box.right : 0, bottom: beside ? 0 : Math.min(innerHeight - box.top, innerHeight * 0.62) };
+  return { top: 0, right: 0, left: beside ? box.right : 0, bottom: beside ? 0 : Math.min(innerHeight - box.top, innerHeight * 0.75) };
+}
+
+// Keep stops and buses centred in the part of the map the panel does not cover.
+function padMap(duration = 0) {
+  const padding = panelPadding();
+  if (!padding) return;
   if (duration) map.easeTo({ padding, duration }); else map.setPadding(padding);
 }
 
@@ -901,7 +981,8 @@ function fitRoute(animate = true) {
 }
 
 function setFollow(on) {
-  state.follow = on; $('btnFollow').classList.toggle('active', on);
+  state.follow = on; if (on) state.framing = false;
+  $('btnFollow').classList.toggle('active', on);
   if (on) {
     const b = state.buses.get(state.nextBusId) || [...state.buses.values()][0];
     if (!b?.render) { state.follow = false; $('btnFollow').classList.remove('active'); toast('No bus on the road to follow yet'); return; }
@@ -917,10 +998,10 @@ function wireUi() {
   $('segMrt').onclick = () => { if (tripDir() !== 'mrt') setTrip('mrt'); };
   $('segHome').onclick = () => { if (tripDir() !== 'home') setTrip('home'); };
   $('autoDir').onchange = () => setTrip($('autoDir').checked ? 'auto' : tripDir());
-  const openPicker = () => { $('picker').hidden = false; $('stopSearch').value = ''; buildPicker(); };
   $('jrA').onclick = $('jrB').onclick = e => { if (e.currentTarget.dataset.kind === 'home') openPicker(); };
-  $('closePicker').onclick = () => $('picker').hidden = true;
-  $('picker').onclick = e => { if (e.target === $('picker')) $('picker').hidden = true; };
+  $('closePicker').onclick = closePicker;
+  $('picker').onclick = e => { if (e.target === $('picker')) closePicker(); };
+  $('picker').onkeydown = e => { if (e.key === 'Escape') closePicker(); };
   $('stopSearch').oninput = buildPicker;
   // Panel has three sizes on phones: mini (full map), normal, open (list).
   const sheet = $('sheet');
@@ -937,7 +1018,10 @@ function wireUi() {
     if (next !== 'open') sheet.scrollTop = 0;
     syncMini();
     const to = sheet.offsetHeight;
-    if (next !== was) padMap(moveMap ? 320 : 0);   // before animating, so it measures the final size
+    if (next !== was) { // before animating, so it measures the final size
+      padMap(moveMap ? 320 : 0);
+      if (moveMap) setTimeout(keepBusInView, 400);
+    }
     if (!calm.matches) {
       const timing = { duration: 320, easing: 'cubic-bezier(.32, .72, 0, 1)' };
       if (next === 'mini') sheet.animate([{ opacity: 0, transform: 'translateY(24px)' }, { opacity: 1, transform: 'none' }], timing);
@@ -984,7 +1068,7 @@ function wireUi() {
   };
   sheet.addEventListener('touchend', endDrag); sheet.addEventListener('touchcancel', endDrag);
   $('btnStop').onclick = flyToStop;
-  $('btnRoute').onclick = () => fitRoute();
+  $('btnRoute').onclick = () => { state.framing = false; fitRoute(); };
   $('btnFollow').onclick = () => setFollow(!state.follow);
   $('btnView').onclick = () => {
     state.view3d = !state.view3d; store.set('view3d', state.view3d);
@@ -992,20 +1076,24 @@ function wireUi() {
     map.easeTo({ pitch: state.view3d ? 60 : 0, bearing: state.view3d ? map.getBearing() || -20 : 0, duration: 1000 });
   };
   $('btnView').textContent = state.view3d ? '3D' : '2D';
+  const setAlert = on => { state.alertOn = on; store.set('alertOn', on); renderAlertUi(); syncWakeLock(); };
   $('btnAlert').onclick = async () => {
-    state.alertOn = !state.alertOn; store.set('alertOn', state.alertOn);
+    if (!state.alertOn && !state.stopChosen && tripDir() === 'mrt') return openPicker(); // never alert for the example stop
+    setAlert(!state.alertOn);
     if (state.alertOn) {
       chime(); // unlocks audio on iOS / Chrome with this tap
-      if ('Notification' in window && Notification.permission === 'default') { try { await Notification.requestPermission(); } catch { } }
+      await askNotifications();
+      renderAlertUi();
     }
-    renderAlertUi(); syncWakeLock(); updateEta();
+    updateEta();
   };
+  $('btnAllow').onclick = async () => { await askNotifications(); renderAlertUi(); };
   $('minus').onclick = () => { state.alertMin = Math.max(1, state.alertMin - 1); store.set('alertMin', state.alertMin); renderAlertUi(); };
   $('plus').onclick = () => { state.alertMin = Math.min(30, state.alertMin + 1); store.set('alertMin', state.alertMin); renderAlertUi(); };
-  $('arriveOk').onclick = () => $('arrive').hidden = true;
+  $('arriveOk').onclick = () => { $('arrive').hidden = true; setAlert(false); };
   $('wakeLock').checked = store.get('wake', true);
   $('wakeLock').onchange = () => { store.set('wake', $('wakeLock').checked); syncWakeLock(); };
-  document.addEventListener('visibilitychange', () => { syncWakeLock(); if (!document.hidden) schedulePoll(0); });
+  document.addEventListener('visibilitychange', () => { syncWakeLock(); if (!document.hidden) { renderAlertUi(); schedulePoll(0); } });
   renderAlertUi();
 
   let deferred;
@@ -1018,6 +1106,8 @@ async function boot() {
   wireUi();
   try { await loadRoute(); }
   catch (e) { $('routeName').textContent = e.message; return; }
+  renderJourney();
+  if (!state.stopChosen) openPicker();
   // Bring back buses seen recently (they may be resting and missing from the feed).
   for (const f of store.get('seen.' + ROUTE, [])) {
     if (Math.abs(Date.now() / 1000 - f.timestamp) > LOST_KEEP_S) continue; // too old, or a broken clock
@@ -1027,9 +1117,8 @@ async function boot() {
     styleMap(); addRouteLayers(); renderStops(); setTimeout(() => updateDaylight(true), 0);
     padMap(); addEventListener('resize', () => padMap());
     fitRoute(false);
-    // cinematic intro: sweep in to the user's stop then settle on the route
-    const s = boardingStop();
-    setTimeout(() => map.flyTo({ center: [s.lon, s.lat], zoom: 15.2, pitch: state.view3d ? 58 : 0, bearing: -35, duration: 3200, essential: true }), 400);
+    state.mapReady = true;
+    setTimeout(frameBusAndStop, 400); // from the whole route in to the next bus and your stop
     requestAnimationFrame(frame);
   };
   if (map.isStyleLoaded()) ready(); else map.once('load', ready);

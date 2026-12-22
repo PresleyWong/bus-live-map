@@ -96,6 +96,11 @@
         <span class="row-txt"><span class="row-t"><span id="alertMin">5</span> min before</span></span>
         <div class="stepper"><button id="minus" aria-label="Fewer minutes">−</button><button id="plus" aria-label="More minutes">+</button></div>
       </div>
+      <div class="row alert-note" id="alertNote" hidden>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 2 1 21h22zm1 15h-2v-2h2zm0-4h-2V9h2z"/></svg>
+        <span class="row-txt" id="alertNoteText" role="status"></span>
+        <button class="text-btn" id="btnAllow" hidden>Allow</button>
+      </div>
     </div>
 
     <div class="group" id="journey">
@@ -118,10 +123,14 @@
     </div>
   </section>
 
-  <div class="picker" id="picker" hidden>
+  <div class="picker" id="picker" role="dialog" aria-modal="true" aria-label="Choose your stop" hidden>
     <div class="picker-card glass">
+      <div class="picker-intro" id="pickerIntro" hidden>
+        <h2 id="pickerTitle" tabindex="-1">Which stop is yours?</h2>
+        <p>Arrival times and alerts will be for this stop. You can change it later.</p>
+      </div>
       <div class="picker-head">
-        <input id="stopSearch" type="search" placeholder="Search for your home stop" autocomplete="off">
+        <input id="stopSearch" type="search" placeholder="Search for your home stop" aria-label="Search for your home stop" autocomplete="off">
         <button id="closePicker">Cancel</button>
       </div>
       <ol class="stop-list" id="stopList"></ol>
@@ -136,6 +145,7 @@
       <div class="arrive-unit" id="arriveUnit"></div>
       <div class="arrive-plate" id="arrivePlate"></div>
       <button id="arriveOk">Got it</button>
+      <p class="arrive-note">This turns the alert off. Turn it on again for your next bus.</p>
     </div>
   </div>
 

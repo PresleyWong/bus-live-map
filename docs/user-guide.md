@@ -22,10 +22,11 @@ Notifications only work when you open the app from that icon, on iOS 16.4 or new
 
 ## Set your stop
 
-1. Find the row with your stop's name and tap **Change**. On a small phone, pull the panel up first.
-2. Search for your stop and tap it.
+The first time you open the app, it asks which stop is yours. Tap it in the list, or search for it. The app remembers it.
+If you tap **Skip**, you see an example stop until you choose your own.
 
-You can also tap a stop on the map and choose **Set as my stop**. The app remembers it.
+To change it later, find the row with your stop's name and tap **Change**. On a small phone, pull the panel up first.
+You can also tap a stop on the map and choose **Set as my stop**.
 
 **To the MRT** shows buses reaching your stop. **Going home** shows buses leaving MRT Kwasa Sentral.
 The app picks the direction for you: to the MRT before 2 pm, going home after. To choose it yourself, tap the other one.
@@ -51,13 +52,18 @@ Traffic can still change things, so give yourself a minute or two.
 1. Turn on **Arrival alert** (or **Departure alert** when going home).
 2. Allow notifications if your phone asks.
 3. Choose how early you want it, from 1 to 30 minutes. On a small phone, pull the panel up to see this.
+4. When it goes off, tap **Got it**. That turns the alert off, so turn it on again for your next bus.
 
 > **Keep the app open.** Alerts can't reach you once the app is fully closed, and may stop if it stays in the background for long.
 > For the most reliable alert, leave the app on screen with **Keep screen on while an alert is set** turned on.
 
 If no live bus is on its way, the alert uses the timetable and tells you so.
 
+If notifications are blocked or off, a message under the alert says so. You then only get the sound and pop-up while the app is on screen.
+
 ## Use the map
+
+The map shows the next bus, in orange, together with the stop you board at. It keeps both in view until you move the map yourself.
 
 - **Pull the panel down** for a small live card and more map. Tap the card to bring the panel back.
 - The buttons on the right, from top to bottom: full map, 3D or flat view, follow the next bus, go to your stop, show the whole route.
@@ -72,7 +78,7 @@ until it leaves. The timetable still works.
 
 **It says service may be disrupted.** A bus should be running, but none has shown up for a while. Allow extra time.
 
-**The alert made no sound.** Check that your phone isn't on silent and that notifications are allowed for the app.
+**The alert made no sound.** Check that your phone isn't on silent and that the app doesn't say notifications are blocked.
 Turn the alert off and on again, because phones only allow sound after you've tapped something.
 
 **The app looks out of date.** Open it, wait about 10 seconds, close it fully, then open it again.
