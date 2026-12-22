@@ -1,11 +1,12 @@
 // App shell cache, runtime cache for map tiles. Live bus data is never cached.
-const VERSION = 'blm-v10';
+const VERSION = 'blm-v11';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/gtfsrt.js', 'js/route.js', 'js/timetable.js', 'js/sun.js',
   'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', 'vendor/three.min.js', 'js/bus3d.js', 'js/landmarks.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/badge-96.png', 'data/T801.json', 'data/landmarks.json'];
 const TILE_CACHE = 'blm-tiles', TILE_LIMIT = 1500;
 
+// 'reload' skips the browser's own cache, which may still hold the previous version's files
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION && k !== TILE_CACHE).map(k => caches.delete(k))))
