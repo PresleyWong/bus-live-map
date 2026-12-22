@@ -31,13 +31,19 @@ button:active { opacity: .6; }
 :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 a { color: var(--link); }
 
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Bottom left corner of the map the panel leaves free. app.js keeps --panel-h at the panel's height. */
+body { --map-l: var(--edge-l); --map-b: var(--panel-h, 0px); }
+body.mini { --map-b: calc(var(--panel-h, 0px) + 10px + var(--safe-b)); }
+
 #map { position: fixed; inset: 0; }
 .vignette { display: none; }
 .glass { background: var(--glass); backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%); box-shadow: var(--shadow); }
 
 /* route pill */
 .topbar { position: fixed; z-index: 5; top: calc(12px + var(--safe-t)); left: var(--edge-l); max-width: calc(100% - 58px - var(--edge-l) - var(--edge-r));
-  display: flex; align-items: center; gap: 10px; padding: 7px 16px 7px 7px; border-radius: 24px; }
+  display: flex; align-items: center; gap: 8px; padding: 7px 14px 7px 7px; border-radius: 24px; }
 .route-badge { flex: none; padding: 7px 11px; border-radius: 17px; background: #d70015; color: #fff; font-weight: 700; font-size: 15px; }
 .route-meta { min-width: 0; }
 .route-name { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -95,6 +101,8 @@ a { color: var(--link); }
 .group { list-style: none; margin: 0 0 12px; padding: 0; border-radius: 12px; background: var(--card); overflow: hidden; }
 .row, .arrivals li { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 7px 14px; text-align: left; }
 .group > * + * { border-top: .5px solid var(--line); }
+a.row { color: inherit; text-decoration: none; }
+a.row:focus-visible { outline-offset: -3px; }
 .row:disabled { cursor: default; opacity: 1; }
 .row-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .row-s { color: var(--mute); font-size: 14px; }
@@ -148,6 +156,11 @@ a { color: var(--link); }
 .banner svg { flex: none; color: var(--orange); }
 .banner.err svg { color: var(--red); }
 
+/* short message above the panel */
+.toast { position: fixed; z-index: 7; left: var(--map-l); bottom: calc(var(--map-b) + 30px); max-width: min(340px, calc(100vw - var(--map-l) - 70px)); padding: 11px 15px; border-radius: 14px;
+  font-size: 15px; font-weight: 500; opacity: 0; transform: translateY(8px); pointer-events: none; transition: opacity .2s, transform .25s var(--ease); }
+.toast.show { opacity: 1; transform: none; }
+
 /* stop picker */
 .picker { position: fixed; inset: 0; z-index: 10; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, .4); }
 .picker-card { width: 100%; max-width: 560px; height: 84vh; height: 84dvh; display: flex; flex-direction: column; padding: 14px 16px 0; border-radius: 14px 14px 0 0; background: var(--sheet); }
@@ -180,7 +193,11 @@ a { color: var(--link); }
 .arrive-card button { width: 100%; min-height: 50px; }
 .arrive-note { margin: 12px 0 0; color: var(--mute); font-size: 14px; }
 
-.maplibregl-ctrl-attrib { display: none !important; }
+/* map credit, required by OpenStreetMap and OpenFreeMap */
+.maplibregl-ctrl-bottom-left { left: var(--map-l); bottom: calc(var(--map-b) + 5px); }
+.maplibregl-ctrl-bottom-left > .maplibregl-ctrl-attrib { margin: 0; padding: 1px 7px; border-radius: 7px; background: var(--glass); color: var(--ink); font-size: 11px; line-height: 1.4; }
+.maplibregl-ctrl-attrib a { color: inherit; }
+.maplibregl-map { font-family: inherit; }
 .maplibregl-popup-content { padding: 14px; border-radius: 14px; background: var(--card); color: var(--ink); font: inherit; box-shadow: var(--shadow); }
 .maplibregl-popup-tip { display: none; }
 .pop-name { font-weight: 600; }
@@ -198,6 +215,7 @@ a { color: var(--link); }
   .eta-big { font-size: 44px; }
   .fab { height: 44px; }
 }
+@media (max-width: 374px) { .route-name { font-size: 12px; } }
 @media (max-width: 340px) {
   .route-name { display: none; }
   #liveText { white-space: normal; }
@@ -207,6 +225,7 @@ a { color: var(--link); }
 
 /* Tablets, desktops and phones held sideways: panel at the side, map keeps its full height. */
 @media (min-width: 700px), (orientation: landscape) and (max-height: 500px) {
+  body, body.mini { --map-l: calc(var(--edge-l) + min(390px, 46vw) + 12px); --map-b: 6px; }
   .sheet { --w: min(390px, 46vw); left: var(--edge-l); right: auto; bottom: calc(12px + var(--safe-b)); margin: 0; width: var(--w);
     max-height: calc(100vh - 96px); max-height: calc(100dvh - 96px - var(--safe-t) - var(--safe-b)); padding-top: 14px; border-radius: 16px; }
   .sheet.mini { left: var(--edge-l); right: auto; bottom: calc(12px + var(--safe-b)); }
@@ -218,6 +237,7 @@ a { color: var(--link); }
   .picker-card { height: 80vh; height: 80dvh; border-radius: 16px; }
 }
 @media (orientation: landscape) and (max-height: 500px) {
+  body, body.mini { --map-l: calc(var(--edge-l) + min(350px, 46vw) + 12px); }
   .sheet { --w: min(350px, 46vw); max-height: calc(100vh - 20px); max-height: calc(100dvh - 20px); bottom: 10px; }
   .sheet.mini { bottom: 10px; }
   .topbar { left: calc(var(--edge-l) + min(350px, 46vw) + 10px); max-width: calc(54vw - 58px - var(--edge-l) - var(--edge-r) - 10px); }

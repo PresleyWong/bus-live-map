@@ -51,6 +51,9 @@
     </button>
   </nav>
 
+  <div class="toast glass" id="toast" role="status"></div>
+  <div class="sr-only" id="etaSpoken" role="status"></div>
+
   <section class="sheet glass" id="sheet">
     <div class="grabber" id="grabber" role="button" aria-label="Show more" aria-expanded="false" tabindex="0"></div>
 
@@ -118,6 +121,9 @@
         <label class="row"><span class="row-txt"><span class="row-t">Keep screen on while an alert is set</span></span><input class="switch" type="checkbox" id="wakeLock" role="switch"></label>
       </div>
       <p class="note" id="tripHint"></p>
+      <div class="group">
+        <a class="row" href="https://github.com/PresleyWong/bus-live-map/blob/main/docs/user-guide.md" target="_blank" rel="noopener"><span class="row-txt"><span class="row-t">Help</span><span class="row-s">Alerts, the map and common problems</span></span><span class="jr-edit">Open</span></a>
+      </div>
       <button class="install" id="btnInstall" hidden>Install app</button>
       <p class="fine">Live data: <a href="https://developer.data.gov.my/realtime-api/gtfs-realtime" target="_blank" rel="noopener">data.gov.my GTFS Realtime</a> (Prasarana). Map © <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>. Arrival times are estimates from the timetable and live position.</p>
     </div>
@@ -137,10 +143,10 @@
     </div>
   </div>
 
-  <div class="arrive" id="arrive" hidden>
+  <div class="arrive" id="arrive" role="alertdialog" aria-modal="true" aria-labelledby="arriveKicker" aria-describedby="arriveNum arriveUnit arrivePlate" hidden>
     <div class="arrive-ring"></div>
     <div class="arrive-card">
-      <div class="arrive-kicker">Bus approaching</div>
+      <div class="arrive-kicker" id="arriveKicker">Bus approaching</div>
       <div class="arrive-num" id="arriveNum">3</div>
       <div class="arrive-unit" id="arriveUnit"></div>
       <div class="arrive-plate" id="arrivePlate"></div>

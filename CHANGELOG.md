@@ -14,6 +14,9 @@ Notable changes to Bas Mana?, newest first. Each release lists what users will n
 - New app icon.
 - The map opens with the next bus and your stop together, and keeps both in view until you move it. The next bus is orange.
 - The first time you open the app, it asks which stop is yours.
+- Tapping a direction changes it for that day only. The app goes back to choosing for you the next day.
+- The panel no longer repeats itself, and the route name fits on a phone.
+- **Help** under Options opens the user guide.
 
 **More accurate**
 - See how late or early each live bus really is, and which trip it does next.
@@ -27,6 +30,8 @@ Notable changes to Bas Mana?, newest first. Each release lists what users will n
 - The app tells you when notifications are blocked, and that it must stay open for alerts.
 - The app no longer says "Offline" when the bus service is only busy for a moment.
 - Updates install properly. Some phones could get stuck on an old version.
+- "No bus on the road to follow yet" now shows in full map view too.
+- Screen readers hear when the next bus changes or gets close. Pop-ups work with the keyboard, and the map no longer flies around when your phone is set to reduce motion.
 - The browser tab keeps the name "Bas Mana?" instead of changing to "T801 Live 3D".
 
 ### For developers
@@ -47,6 +52,7 @@ Notable changes to Bas Mana?, newest first. Each release lists what users will n
 - Timetable rows use each trip's own running time. Live arrival times don't, because that made them less accurate.
 - The timetable refresh runs daily and commits only real changes.
 - System fonts replace Google Fonts.
+- The OpenStreetMap and OpenFreeMap credit is visible on the map, as their terms ask.
 - T801's default stop is now only a labelled example. Anyone who has never picked a stop is asked when the app opens, including current users.
 
 Figures come from 14 minutes of the live feed on 22 December 2026 (from 8:55 am, 153 trips on all MRT feeder routes).

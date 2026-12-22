@@ -30,7 +30,8 @@ You can also tap a stop on the map and choose **Set as my stop**.
 
 **To the MRT** shows buses reaching your stop. **Going home** shows buses leaving MRT Kwasa Sentral.
 The app picks the direction for you: to the MRT before 2 pm, going home after. To choose it yourself, tap the other one.
-To go back to automatic, pull the panel up and turn on **Pick direction automatically**.
+Your choice lasts for the day. To go back to automatic sooner, pull the panel up and turn on **Pick direction automatically**.
+Turn it off if you never want the direction to change by itself.
 
 ## Read the arrival time
 
@@ -70,6 +71,8 @@ The map shows the next bus, in orange, together with the stop you board at. It k
 - A bus marked **seen 5 min ago** has stopped sending its position, often because it's resting between trips.
 
 ## Something not working?
+
+You can open this guide from the app: pull the panel up and tap **Help** under **Options**.
 
 **There are no buses on the map.** T801 runs from about 6 am to midnight. Within those hours, a bus resting at the station may not show
 until it leaves. The timetable still works.
