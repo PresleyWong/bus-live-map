@@ -25,7 +25,7 @@ Check: the repository's main page should show `index.html` in the file list (not
 
 > On a Mac, files starting with a dot (`.github`, `.nojekyll`) are hidden in Finder.
 > Press **Cmd+Shift+.** to show them before selecting. They are optional: the app works without them,
-> you just lose the weekly timetable refresh.
+> you just lose the daily timetable refresh.
 
 ## 3. Turn on GitHub Pages
 
@@ -44,9 +44,9 @@ On iPhone, notifications only work when you open the app from the Home Screen ic
 
 Then in the app: tap the bell to turn on the alert and **Allow** notifications when asked.
 
-## 5. Weekly timetable refresh (optional)
+## 5. Daily timetable refresh (optional)
 
-The file `.github/workflows/refresh-data.yml` rebuilds `data/T801.json` from data.gov.my every Monday at 3 AM.
+The file `.github/workflows/refresh-data.yml` rebuilds `data/T801.json` from data.gov.my every day at 3 AM.
 
 1. Open the **Actions** tab. If GitHub asks, click **I understand my workflows, go ahead and enable them**.
 2. To run it right away: **Refresh timetable data** → **Run workflow**.

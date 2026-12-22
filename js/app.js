@@ -1,5 +1,6 @@
-import { decodeVehicles } from './gtfsrt.js';
+import { decodeVehicles, hasPlausibleTime } from './gtfsrt.js';
 import { Route, footprint, circle, metersBetween } from './route.js';
+import { Timetable, clockDiff } from './timetable.js';
 import { BusLayer } from './bus3d.js';
 import { LandmarkLayer } from './landmarks.js';
 import { sunPosition, daylight } from './sun.js';
@@ -7,7 +8,10 @@ import { sunPosition, daylight } from './sun.js';
 // ---------- config ----------
 const params = new URLSearchParams(location.search);
 const ROUTE = (params.get('route') || 'T801').toUpperCase();
-const POLL_MS = 10000;
+// The feed gets a new version every 30 s and allows 4 requests a minute per address.
+const FEED_PERIOD_MS = 30000, MIN_POLL_MS = 16000, BUSY_WAIT_MS = 30000;
+const TURNAROUND_S = 120;    // least time a bus rests at the station between trips
+const TRACK_GAP_S = 240;     // after a longer silence the previous position no longer tells us which pass a bus is on
 const LOST_KEEP_S = 20 * 60; // how long to keep a bus that left the feed
 const FEED = cat => `https://api.data.gov.my/gtfs-realtime/vehicle-position/prasarana/?category=${cat}`;
 const STYLE = 'https://tiles.openfreemap.org/styles/liberty';
@@ -21,7 +25,7 @@ const store = {
 const $ = id => document.getElementById(id);
 const DEBUG = params.has('debug');
 const state = {
-  data: null, route: null, stopId: null,
+  data: null, route: null, timetable: null, stopId: null,
   buses: new Map(),           // id -> {fix, dist, from, to, t0, render}
   lastFetch: 0, feedOk: false,
   alertOn: store.get('alertOn', false), alertMin: store.get('alertMin', 5),
@@ -50,6 +54,13 @@ const hhmm = s => { s = ((s % 86400) + 86400) % 86400; const h = Math.floor(s / 
 const fmtMin = m => { m = Math.max(0, Math.round(m)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h ${m % 60}m`; };
 // list cell: minutes when soon, otherwise the clock time
 const whenCell = (mins, at) => mins < 60 ? `${Math.max(0, mins)}<small>min · ${hhmm(at)}</small>` : `${hhmm(at).replace(' ', '<small style="display:inline"> ')}</small><small>in ${fmtMin(mins)}</small>`;
+// Clock time and punctuality beside the big number. `late` is minutes, or null when there is no live bus.
+function setArrival(sec, late) {
+  const st = $('etaStatus');
+  $('etaClock').textContent = sec == null ? '' : hhmm(klNow().secs + sec);
+  st.textContent = sec == null ? '' : late === undefined ? 'Live' : late == null ? 'Timetable' : capital(lateText(late)).replace('Running ', '');
+  st.dataset.kind = late === null || sec == null ? 'plain' : late >= 2 ? 'late' : 'ok';
+}
 // Big hero number: minutes when it's soon, a clock time when it's over an hour away.
 function setBigEta(sec) {
   const m = Math.round(sec / 60), k = $('etaKicker');
@@ -126,7 +137,8 @@ function updateDaylight(force = false) {
     state.isDay = isDay;
     document.body.classList.toggle('day', isDay);
     // our own label layers (added after the base style was themed)
-    const own = { 'stop-labels': isDay ? ['#1d2a44', '#ffffff'] : ['#c8d6f0', '#0b1220'] };
+    const own = { 'stop-labels': isDay ? ['#1d2a44', '#ffffff'] : ['#c8d6f0', '#0b1220'],
+      'my-stop-label': isDay ? ['#0058d0', '#ffffff'] : ['#7ab8ff', '#0b1220'] };
     for (const [id, [c, h]] of Object.entries(own)) if (map.getLayer(id)) { map.setPaintProperty(id, 'text-color', c); map.setPaintProperty(id, 'text-halo-color', h); }
     for (const t of themed) {
       try { (t.layout ? map.setLayoutProperty : map.setPaintProperty).call(map, t.id, t.prop, isDay ? t.day : t.night); } catch { /* ignore */ }
@@ -153,10 +165,10 @@ function addRouteLayers() {
   const r = state.route;
   map.addSource('route', { type: 'geojson', data: r.geojsonLine(), lineMetrics: true });
   map.addLayer({ id: 'route-glow', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': '#ff2d55', 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 8, 17, 30], 'line-blur': 12, 'line-opacity': 0.45 } });
+    paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 6, 17, 14], 'line-opacity': 0.9 } });
   map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: { 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 3, 17, 9],
-             'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, '#ff2d55', 0.5, '#ff8a5c', 1, '#ff2d55'] } });
+             'line-color': '#007aff' } });
   map.addLayer({ id: 'route-arrows', type: 'symbol', source: 'route',
     layout: { 'symbol-placement': 'line', 'symbol-spacing': 90, 'text-field': '›', 'text-size': ['interpolate', ['linear'], ['zoom'], 12, 14, 17, 26],
               'text-keep-upright': false, 'text-allow-overlap': true, 'text-font': ['Noto Sans Bold'] },
@@ -165,12 +177,12 @@ function addRouteLayers() {
   map.addSource('stops', { type: 'geojson', data: empty });
   map.addSource('stop-points', { type: 'geojson', data: empty });
   map.addLayer({ id: 'stop-pillars', type: 'fill-extrusion', source: 'stops',
-    paint: { 'fill-extrusion-color': ['case', ['get', 'mine'], '#3de0ff', '#ffffff'], 'fill-extrusion-height': ['get', 'h'],
+    paint: { 'fill-extrusion-color': ['case', ['get', 'mine'], '#007aff', '#ffffff'], 'fill-extrusion-height': ['get', 'h'],
              'fill-extrusion-base': 0, 'fill-extrusion-opacity': 0.88 } });
   map.addLayer({ id: 'stop-dots', type: 'circle', source: 'stop-points',
     paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, ['case', ['get', 'mine'], 8, 2.5], 16, ['case', ['get', 'mine'], 11, 6]],
-             'circle-color': ['case', ['get', 'mine'], '#3de0ff', '#0b1220'], 'circle-stroke-width': 2.5,
-             'circle-stroke-color': ['case', ['get', 'mine'], '#ffffff', '#ff2d55'], 'circle-pitch-alignment': 'map' } });
+             'circle-color': ['case', ['get', 'mine'], '#007aff', '#ffffff'], 'circle-stroke-width': 2.5,
+             'circle-stroke-color': ['case', ['get', 'mine'], '#ffffff', '#007aff'], 'circle-pitch-alignment': 'map' } });
   map.addLayer({ id: 'stop-labels', type: 'symbol', source: 'stop-points', minzoom: 14.5,
     filter: ['!', ['get', 'mine']],
     layout: { 'text-field': ['get', 'name'], 'text-size': 11, 'text-offset': [0, 1.3], 'text-anchor': 'top', 'text-font': ['Noto Sans Regular'],
@@ -179,12 +191,12 @@ function addRouteLayers() {
   map.addLayer({ id: 'my-stop-label', type: 'symbol', source: 'stop-points', filter: ['get', 'mine'],
     layout: { 'text-field': ['get', 'name'], 'text-size': 13, 'text-offset': [0, -2.4], 'text-anchor': 'bottom', 'text-font': ['Noto Sans Bold'],
               'text-allow-overlap': true, 'text-max-width': 12 },
-    paint: { 'text-color': '#3de0ff', 'text-halo-color': '#0b1220', 'text-halo-width': 2 } });
+    paint: { 'text-color': '#0058d0', 'text-halo-color': '#ffffff', 'text-halo-width': 2 } });
 
   map.addSource('buses', { type: 'geojson', data: empty });
   map.addSource('bus-points', { type: 'geojson', data: empty });
   map.addLayer({ id: 'bus-halo', type: 'circle', source: 'bus-points',
-    paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 10, 17, 46], 'circle-color': ['case', ['get', 'next'], '#ffb020', '#ff8a5c'],
+    paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 10, 17, 46], 'circle-color': ['case', ['get', 'next'], '#ff9500', '#ffb866'],
              'circle-opacity': 0.18, 'circle-blur': 0.8, 'circle-pitch-alignment': 'map' } });
   map.addLayer({ id: 'bus-body', type: 'fill-extrusion', source: 'buses',
     paint: { 'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-height': ['get', 'top'], 'fill-extrusion-base': ['get', 'base'],
@@ -192,7 +204,7 @@ function addRouteLayers() {
   map.addLayer({ id: 'bus-labels', type: 'symbol', source: 'bus-points',
     layout: { 'text-field': ['get', 'label'], 'text-size': 12, 'text-offset': ['interpolate', ['linear'], ['zoom'], 13, ['literal', [0, -1.4]], 15.5, ['literal', [0, -2]], 18, ['literal', [0, -4.5]], 21, ['literal', [0, -12]]], 'text-anchor': 'bottom', 'text-font': ['Noto Sans Bold'],
               'text-allow-overlap': true, 'text-ignore-placement': true },
-    paint: { 'text-color': '#ffffff', 'text-halo-color': ['case', ['get', 'next'], '#a35f00', '#6a1a2a'], 'text-halo-width': 2.2 } });
+    paint: { 'text-color': '#ffffff', 'text-halo-color': ['case', ['get', 'next'], '#8a4b00', '#5a4630'], 'text-halo-width': 2.2 } });
 
   // Detailed 3D landmarks (Mahogany Residences, MRT Kwasa Sentral + viaduct and train).
   if (window.THREE && state.landmarks) {
@@ -263,7 +275,7 @@ function busFeatures(now) {
     const next = id === state.nextBusId;
     const z = map.getZoom(), k = Math.max(1.2, Math.min(5, 2 ** (15.8 - z)));
     const sc = pts => pts.map(([x, y]) => [x * k, y * k]);
-    const color = b.lost ? '#6b7690' : next ? '#ffb020' : '#ff6b5c';
+    const color = b.lost ? '#6b7690' : next ? '#ff9500' : '#ffb866';
     bodies.push({ type: 'Feature', properties: { color, base: 1.5 * k, top: 11 * k }, geometry: { type: 'Polygon', coordinates: [footprint(p.lon, p.lat, p.bearing, sc(BODY))] } });
     bodies.push({ type: 'Feature', properties: { color: '#1b2236', base: 11 * k, top: 12.5 * k }, geometry: { type: 'Polygon', coordinates: [footprint(p.lon, p.lat, p.bearing, sc(ROOF))] } });
     bodies.push({ type: 'Feature', properties: { color: '#d8f4ff', base: 5 * k, top: 10 * k }, geometry: { type: 'Polygon', coordinates: [footprint(p.lon, p.lat, p.bearing, sc(NOSE))] } });
@@ -282,7 +294,8 @@ function estDist(b) {
   const age = Math.min(90, Math.max(0, Date.now() / 1000 - (b.fix.timestamp || Date.now() / 1000)));
   if (b.lost || b.fix.speed < 3) return b.dist; // stopped / out of feed (traffic light, bus stop)
   const v = (Math.min(b.fix.speed, 60) / 3600 + r.schedSpeedAt(b.dist)) / 2; // km per second
-  return (b.dist + Math.min(0.5, v * age)) % L;
+  const d = b.dist + Math.min(0.5, v * age);
+  return b.trip ? Math.min(L, d) : d % L; // a known trip ends at the station; the next one has its own id
 }
 
 let lastPaint = 0;
@@ -329,6 +342,7 @@ async function loadRoute() {
     state.data = await res.json();
   }
   state.route = new Route(state.data.patterns[0]);
+  state.timetable = new Timetable(state.data.services, state.data.patterns[0].trips);
   try {
     state.landmarks = window.BLM_LANDMARKS || (ROUTE === 'T801' ? await (await fetch('data/landmarks.json')).json() : null);
   } catch { state.landmarks = null; }
@@ -339,69 +353,113 @@ async function loadRoute() {
   document.title = `${ROUTE} Live 3D`;
 }
 
+// Running time of a trip relative to the usual one: peak trips are timetabled slower.
+// Used for timetable times and lateness only. Real buses slow down much less than the
+// timetable allows for, so live travel times are more accurate without it (measured on the feed).
+const scaleOf = trip => trip.dur / state.route.duration;
+
+/** Place a GPS fix on the route, using the bus's timetabled trip when the feed names one we know. */
+function locate(v, old) {
+  const trip = state.timetable.trip(v.tripId), scale = trip ? scaleOf(trip) : 1;
+  const tracked = old?.dist != null && old.fix.tripId === v.tripId && v.timestamp - old.fix.timestamp <= TRACK_GAP_S;
+  const timing = trip ? { elapsed: clockDiff(klSecsOf(v.timestamp), trip.dep), scale } : null;
+  const proj = state.route.project(v.lon, v.lat, v.bearing, v.speed, tracked ? old.dist : null, timing);
+  const onRoute = !!proj && proj.off < 120;
+  return { fix: v, trip, scale, onRoute, dist: onRoute ? proj.dist : null, eta: null };
+}
+
+let pollTimer = null, lastRequest = 0, polling = false;
+function schedulePoll(ms) {
+  clearTimeout(pollTimer);
+  // never closer together than the feed's request limit allows
+  pollTimer = setTimeout(poll, Math.max(ms, lastRequest + MIN_POLL_MS - Date.now(), 0));
+}
+
 async function poll() {
-  if (document.hidden && !state.alertOn) return;
+  if (polling || !state.route) return; // boot() starts polling once the route is loaded
+  if (document.hidden && !state.alertOn) return schedulePoll(FEED_PERIOD_MS);
+  polling = true; lastRequest = Date.now();
+  let wait = MIN_POLL_MS;
   try {
-    const res = await fetch(FEED(state.data.category), { cache: 'no-store' });
+    const res = await fetch(FEED(state.data.category), { cache: 'no-store', signal: AbortSignal.timeout?.(15000) });
+    if (res.status === 429) wait = BUSY_WAIT_MS;
     if (!res.ok) throw new Error(res.status);
+    const { timestamp, vehicles } = decodeVehicles(await res.arrayBuffer());
     state.feedFailSince = 0;
-    const { vehicles } = decodeVehicles(await res.arrayBuffer());
-    const mine = vehicles.filter(v => v.routeId === ROUTE || v.routeId === state.data.routeId);
-    const now = performance.now(), seen = new Set();
+    // aim just after the next version is due, so positions are as fresh as they can be
+    if (timestamp) wait = Math.min(FEED_PERIOD_MS, timestamp * 1000 + FEED_PERIOD_MS + 2000 - Date.now());
+    const mine = vehicles.filter(v => (v.routeId === ROUTE || v.routeId === state.data.routeId) && hasPlausibleTime(v, timestamp, LOST_KEEP_S));
+    const seen = new Set();
     for (const v of mine) {
       seen.add(v.id);
       const old = state.buses.get(v.id);
       if (old) old.lost = false;
-      if (old && old.fix.timestamp === v.timestamp && old.fix.lat === v.lat && old.fix.lon === v.lon) continue; // no new fix yet
-      const proj = state.route.project(v.lon, v.lat, v.bearing, v.speed, old?.dist);
-      const onRoute = !!proj && proj.off < 120;
-      if (onRoute) observeTrip(old, v, proj.dist);
-      state.buses.set(v.id, {
-        fix: v, onRoute, dist: onRoute ? proj.dist : null,
-        render: old?.render, renderDist: onRoute ? old?.renderDist : null, eta: null,
-      });
+      if (old && old.fix.timestamp === v.timestamp && old.fix.lat === v.lat && old.fix.lon === v.lon && old.fix.tripId === v.tripId) continue; // no new fix yet
+      const bus = locate(v, old);
+      if (bus.onRoute) observeTrip(old, bus);
+      state.buses.set(v.id, { ...bus, render: old?.render, renderDist: bus.onRoute ? old?.renderDist : null });
     }
     // The open feed drops buses that are between trips (e.g. resting at the terminus).
     // Keep them on the map at their last position for a while instead of making them vanish.
     for (const [id, b] of state.buses) {
       if (seen.has(id)) continue;
-      if (Date.now() / 1000 - b.fix.timestamp > LOST_KEEP_S) state.buses.delete(id); else b.lost = true;
+      if (Math.abs(Date.now() / 1000 - b.fix.timestamp) > LOST_KEEP_S) state.buses.delete(id); else b.lost = true;
     }
     state.lastFetch = Date.now(); state.feedOk = true;
     if ([...state.buses.values()].some(b => !b.lost && b.onRoute)) { state.lastLiveAt = Date.now(); store.set('lastLive.' + ROUTE, state.lastLiveAt); }
     store.set('seen.' + ROUTE, [...state.buses.values()].map(b => b.fix));
   } catch (e) {
     console.warn('feed error', e);
-    state.feedOk = false;
     state.feedFailSince ||= Date.now();
+    // "Busy" (429) is brief and the last positions are still good. The browser may hide the status of a
+    // refused request, so any failure counts as brief until it persists or the phone itself is offline.
+    if (navigator.onLine === false || Date.now() - state.feedFailSince > 60e3) state.feedOk = false;
+  } finally {
+    polling = false;
+    schedulePoll(wait);
   }
   updateEta();
 }
 
 // ---------- ETA ----------
-function activeServices(day) {
-  return Object.entries(state.data.services).filter(([, s]) => s.days[day.dow] && day.ymd >= s.start && day.ymd <= s.end).map(([k]) => k);
-}
+const todaysDepartures = () => state.timetable.departures(klDay(0));
 
-function todaysDepartures() {
-  const p = state.route.pattern, day = klDay(0);
-  return [...new Set(activeServices(day).flatMap(s => p.departures[s] || []))].sort((a, b) => a - b);
-}
+/** Seconds from a trip's departure to a stop, at that trip's own timetabled pace. */
+const offsetTo = (stop, trip) => stop.t * scaleOf(trip);
 
 function scheduledArrivals(stopIdx, limit = 6) {
-  const p = state.route.pattern, stop = state.route.stops[stopIdx], out = [];
+  const stop = state.route.stops[stopIdx], out = [];
   const now = klNow().secs;
   for (const off of [0, 1]) {
-    const day = klDay(off);
-    const deps = new Set(activeServices(day).flatMap(s => p.departures[s] || []));
-    for (const d of [...deps].sort((a, b) => a - b)) {
-      const at = d + stop.t + off * 86400;
-      if (at >= now - 30) out.push({ at, dep: d });
+    for (const trip of state.timetable.departures(klDay(off))) {
+      const at = trip.dep + offsetTo(stop, trip) + off * 86400;
+      if (at >= now - 30) out.push({ at, dep: trip.dep, day: off });
       if (out.length >= limit) return out;
     }
   }
   return out;
 }
+
+/** Where a bus is now, how late it runs, and when it can next leave the station. */
+function busStatus(b) {
+  const r = state.route, now = klNow().secs, pos = estDist(b), trip = b.trip;
+  const sinceDep = trip ? clockDiff(now, trip.dep) : null;
+  // waiting at the start of the loop for its own departure
+  const resting = pos < 0.25 && b.fix.speed < 3;
+  const lateMin = trip ? (resting ? Math.max(0, sinceDep) : sinceDep - r.timeAt(pos) * b.scale) / 60 : null;
+  const loopLeft = Math.max(0, r.duration - r.timeAt(pos));
+  return { pos, trip, resting, lateMin, loopLeft };
+}
+
+/** The run a bus does after this loop: {dep, trip, wait} with wait = seconds from now, or null if it is finished. */
+function nextRun(b, { trip, loopLeft }) {
+  const now = klNow().secs;
+  if (trip) return trip.next && { dep: trip.next.dep, trip: trip.next, wait: Math.max(clockDiff(trip.next.dep, now), loopLeft + TURNAROUND_S) };
+  const guess = todaysDepartures().find(t => t.dep >= now + loopLeft - 60);
+  return guess ? { dep: guess.dep, trip: guess, wait: guess.dep - now } : null;
+}
+const lateText = min => min == null ? '' : min >= 2 ? `running ${Math.round(min)} min late` : min <= -2 ? `running ${Math.round(-min)} min early` : 'on time';
+const capital = t => t.charAt(0).toUpperCase() + t.slice(1);
 
 function tripDir() {
   if (state.trip !== 'auto') return state.trip;
@@ -419,7 +477,6 @@ function updateEta() {
 // ---------- journey card: From -> To, with a swap button ----------
 const ICON_HOME = '<svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 3 2 11.5h3V21h5.5v-6h3v6H19v-9.5h3z"/></svg>';
 const ICON_MRT = '<svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 2c-4 0-8 .5-8 4v9.5A3.5 3.5 0 0 0 7.5 19L6 20.5v.5h2.2l2-2h3.6l2 2H18v-.5L16.5 19a3.5 3.5 0 0 0 3.5-3.5V6c0-3.5-4-4-8-4M7.5 17a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3m3.5-7H6V6h5zm2 0V6h5v4zm3.5 7a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3"/></svg>';
-let lastDir = null;
 function renderJourney() {
   const r = state.route; if (!r) return;
   const dir = tripDir();
@@ -437,16 +494,12 @@ function renderJourney() {
     el.setAttribute('aria-label', `${label} ${stop.name}${stop.kind === 'home' ? '. Tap to change your home stop' : ''}`);
   };
   fill($('jrA'), from, 'Board at'); fill($('jrB'), to, 'Get off at');
-  const jr = $('journey');
-  jr.dataset.dir = dir; $('sheet').dataset.dir = dir;
-  $('jrTitle').textContent = dir === 'mrt' ? 'To the MRT' : 'Going home';
+  $('segMrt').setAttribute('aria-pressed', dir === 'mrt'); $('segHome').setAttribute('aria-pressed', dir === 'home');
   $('autoDir').checked = state.trip === 'auto';
   $('tripHint').textContent = state.trip === 'auto'
     ? (dir === 'mrt' ? 'Auto picks this before 2 pm. It flips to Going home at 2 pm.' : 'Auto picks this after 2 pm. It flips to To the MRT tomorrow morning.')
-    : 'You chose this direction. Tap ⇅ to reverse, or turn on Auto.';
+    : 'You chose this direction. Turn this on to have it follow the time of day.';
   $('etaKicker').textContent = dir === 'mrt' ? `Bus reaches ${homeStop.name} in` : `Next bus leaves ${mrtStop.name} in`;
-  if (lastDir && lastDir !== dir) { jr.classList.remove('flip'); void jr.offsetWidth; jr.classList.add('flip'); }
-  lastDir = dir;
 }
 
 function setTrip(trip) {
@@ -469,56 +522,62 @@ function updateToMrt() {
   for (const [id, b] of state.buses) {
     b.eta = null;
     if (!b.onRoute || b.dist == null || b.lost) continue;
-    const pos = estDist(b), lag = 0;
+    const st = busStatus(b), { pos } = st, nowS = klNow().secs;
     const idx = r.stopIndexAfter(state.stopId, pos);
     if (idx >= 0) {
       const target = r.stops[idx];
-      let eta = Math.max(0, r.timeAt(target.dist) - r.timeAt(pos) - lag);
-      if (pos < 0.25 && b.fix.speed < 3) { // resting at the start of the loop: it waits for its timetabled departure
-        const nowS = klNow().secs, dep = todaysDepartures().find(d => d >= nowS - 60);
-        if (dep != null) eta += Math.max(0, dep - nowS);
+      let eta = Math.max(0, r.timeAt(target.dist) - r.timeAt(pos));
+      if (st.resting) { // it waits for its timetabled departure
+        const dep = st.trip ? st.trip.dep : todaysDepartures().find(t => t.dep >= nowS - 60)?.dep;
+        if (dep != null) eta += Math.max(0, clockDiff(dep, nowS));
       }
       b.eta = eta;
-      live.push({ id, eta, age: Math.round(Date.now() / 1000 - b.fix.timestamp), stops: r.stopsBetween(pos, target.dist), plate: b.fix.plate, distKm: target.dist - pos });
+      live.push({ id, eta, dep: st.trip?.dep, lateMin: st.lateMin ?? undefined, late: lateText(st.lateMin), age: Math.round(Date.now() / 1000 - b.fix.timestamp),
+                  stops: r.stopsBetween(pos, target.dist), plate: b.fix.plate, distKm: target.dist - pos });
     } else {
-      // Already past the stop: it finishes this loop, then starts the next timetabled trip.
-      const nowS = klNow().secs, atTerminus = nowS + Math.max(0, r.duration - r.timeAt(pos) - lag);
-      const dep = todaysDepartures().find(d => d >= atTerminus - 60);
-      if (dep == null) continue;
-      const eta = dep - nowS + stop.t;
+      // Already past the stop: it finishes this loop, then starts its next trip.
+      const run = nextRun(b, st);
+      if (!run) continue;
+      const eta = run.wait + offsetTo(stop, run.trip);
       b.eta = eta;
-      live.push({ id, eta, nextTrip: true, dep, stops: r.stopsBetween(pos, r.length) + firstIdx, plate: b.fix.plate,
+      live.push({ id, eta, nextTrip: true, dep: run.dep, leaves: nowS + run.wait, stops: r.stopsBetween(pos, r.length) + firstIdx, plate: b.fix.plate,
                   distKm: r.length - pos + stop.dist });
     }
   }
   live.sort((a, b) => a.eta - b.eta);
-  const next = live[0];
+  const sched = scheduledArrivals(firstIdx, 8);
+  const now = klNow().secs;
+  // Is a live bus already doing this timetabled trip? Without a trip id, assume the nearest in time.
+  const covered = s => live.some(l => l.dep != null ? !s.day && l.dep === s.dep : Math.abs(now + l.eta - s.at) < 6 * 60);
+  // Buses resting at the station drop out of the feed. If every live bus must finish its loop first,
+  // a timetabled trip may well get here before them.
+  const nextSched = sched.find(s => s.at >= now && !covered(s));
+  const next = live[0]?.nextTrip && nextSched && nextSched.at < now + live[0].eta ? null : live[0];
   state.nextBusId = next?.id ?? null;
 
   // hero
-  const sched = scheduledArrivals(firstIdx, 8);
-  const now = klNow().secs;
   if (next) {
-    setBigEta(next.eta);
+    setBigEta(next.eta); setArrival(next.eta, next.lateMin);
     $('etaTitle').textContent = `${next.plate} is ${next.stops === 0 ? 'at the next stop' : next.stops + ' stop' + (next.stops > 1 ? 's' : '') + ' away'}`;
     const hu = relText(usualDelay('h_' + stop.id, next.dep ?? matchDep(now + next.eta - stop.t)));
-    $('etaSub').textContent = (hu ? `This trip is ${hu} · ` : '') + (next.nextTrip
-      ? `Finishing its loop first, then leaves ${title(r.stops[0].name).replace(/ Pintu \w+$/, "")} at ${hhmm(next.dep)}`
-      : `${next.distKm.toFixed(1)} km away · last GPS ${next.age}s ago, position estimated`);
+    const pace = !next.late && hu ? `This trip is ${hu} · ` : '';
+    $('etaSub').textContent = pace + (next.nextTrip
+      ? `Finishing its loop first, then leaves ${title(r.stops[0].name).replace(/ Pintu \w+$/, "")} at ${hhmm(next.leaves)}`
+      : `${next.distKm.toFixed(1)} km away · GPS ${next.age}s ago, position estimated`);
     const total = Math.max(next.distKm, 0.01), span = Math.min(6, Math.max(2, total * 1.2));
     const pct = Math.max(0, Math.min(1, 1 - total / span));
     $('strip').classList.add('has-bus');
     $('stripBus').style.left = `calc(${pct * 100}% * .94)`; $('stripFill').style.width = `${pct * 94}%`;
   } else {
-    const s = sched.find(x => x.at >= now);
+    const s = nextSched;
     $('strip').classList.remove('has-bus'); $('stripFill').style.width = '0';
     if (s) {
-      setBigEta(s.at - now);
-      $('etaTitle').textContent = state.buses.size ? 'No bus heading to your stop yet' : 'No T801 bus on the road right now';
+      setBigEta(s.at - now); setArrival(s.at - now, null);
+      $('etaTitle').textContent = !state.lastFetch ? 'Waiting for live bus data' : state.buses.size ? 'No bus heading to your stop yet' : `No ${ROUTE} bus on the road right now`;
       const su = relText(usualDelay('h_' + stop.id, s.dep));
       $('etaSub').textContent = `Next by timetable at ${hhmm(s.at)} (leaves Kwasa Sentral ${hhmm(s.dep)})${su ? ` · ${su}` : ''}`;
     } else {
-      $('etaNum').textContent = '--'; $('etaUnit').textContent = '';
+      $('etaNum').textContent = '--'; $('etaUnit').textContent = ''; setArrival(null);
       $('etaTitle').textContent = 'No more buses today'; $('etaSub').textContent = 'Check back in the morning';
     }
   }
@@ -526,11 +585,11 @@ function updateToMrt() {
   // list
   $('listTitle').textContent = `Buses to ${title(stop.name)}`;
   const ul = $('arrivals'); ul.innerHTML = '';
-  const rows = live.map(l => ({ tag: 'live', what: `${l.plate}`, sub: l.nextTrip ? `Next loop, leaves ${hhmm(l.dep)}` : `${l.stops} stop${l.stops === 1 ? '' : 's'} away`, mins: Math.round(l.eta / 60), at: now + l.eta }));
-  for (const x of rows) { const u = relText(usualDelay('h_' + stop.id, matchDep(x.at - stop.t))); if (u) x.sub += ` · ${u}`; }
+  const rows = live.map(l => ({ tag: 'live', what: `${l.plate}`, dep: l.dep, sub: l.nextTrip ? `Next loop, leaves ${hhmm(l.leaves)}` : `${l.stops} stop${l.stops === 1 ? '' : 's'} away${l.late ? ` · ${l.late}` : ''}`, late: l.late, mins: Math.round(l.eta / 60), at: now + l.eta }));
+  for (const x of rows) { const u = !x.late && relText(usualDelay('h_' + stop.id, x.dep ?? matchDep(x.at - stop.t))); if (u) x.sub += ` · ${u}`; }
   for (const s of sched) {
     if (rows.length >= 6) break;
-    if (rows.some(x => Math.abs(x.at - s.at) < 6 * 60)) continue; // probably the live bus already shown
+    if (covered(s)) continue;
     const u = relText(usualDelay('h_' + stop.id, s.dep));
     rows.push({ tag: 'sched', what: 'Timetable', sub: `Leaves ${title(r.stops[0].name).replace(/ Pintu \w+$/, '')} ${hhmm(s.dep)}${u ? ` · ${u}` : ''}`, mins: Math.round((s.at - now) / 60), at: s.at });
   }
@@ -545,9 +604,13 @@ function updateToMrt() {
 
   updateRelNote();
   updateLiveBadge();
-  if (next) checkAlert(`${next.id}|${state.buses.get(next.id)?.fix.tripId}|${state.stopId}`, next.eta,
+  const today = klDay(0).ymd;
+  if (next) checkAlert(`${today}|${next.id}|${state.buses.get(next.id)?.fix.tripId}|${state.stopId}`, next.eta,
     `${ROUTE} arriving in ${Math.max(0, Math.round(next.eta / 60))} min`,
     `${next.plate} is ${next.stops} stop${next.stops === 1 ? '' : 's'} from ${title(stop.name)}`, `min to ${title(stop.name)}`, next.plate);
+  else if (nextSched) checkAlert(`${today}|sched|${nextSched.dep}|${state.stopId}`, nextSched.at - now,
+    `${ROUTE} due in ${Math.max(0, Math.round((nextSched.at - now) / 60))} min`,
+    `By timetable. No live position for this bus yet.`, `min to ${title(stop.name)} (timetable)`, ROUTE);
 }
 
 // ---------- To Home: departures from the start of the loop (MRT Kwasa Sentral) ----------
@@ -555,52 +618,51 @@ function updateDepartures() {
   const r = state.route, origin = r.stops[0];
   const homeIdx = r.stops.findIndex(s => s.id === state.stopId), home = r.stops[homeIdx];
   const now = klNow().secs;
-  // departures still to come today (fall back to tomorrow's first ones)
-  let deps = todaysDepartures().filter(d => d >= now - 60).map(d => ({ dep: d, day: 0 }));
-  if (deps.length < 4) {
-    const day = klDay(1), p = r.pattern;
-    const tmr = [...new Set(activeServices(day).flatMap(sv => p.departures[sv] || []))].sort((a, b) => a - b);
-    deps = deps.concat(tmr.slice(0, 4 - deps.length).map(d => ({ dep: d + 86400, day: 1 })));
-  }
   // where each live bus will be free to start a trip from the station
   const buses = [];
   let leaving = null;
   for (const [id, b] of state.buses) {
     b.eta = null;
     if (!b.onRoute || b.dist == null || b.lost) continue;
-    const pos = estDist(b);
+    const st = busStatus(b), { pos } = st;
     if (pos < 0.35 && b.fix.speed >= 3) { leaving = { id, plate: b.fix.plate }; continue; }  // pulling out right now
     const atStation = pos < 0.25 || pos > r.length - 0.12;
-    const avail = atStation ? now : now + Math.max(0, r.duration - r.timeAt(pos));
-    buses.push({ id, plate: b.fix.plate, avail, atStation, stopsLeft: r.stopsBetween(pos, r.length), kmLeft: Math.max(0, r.length - pos) });
+    // known trip: exactly which departure this bus does next (null = none, undefined = unknown)
+    const booked = !st.trip ? undefined : pos < 0.25 ? st.trip : st.trip.next;
+    buses.push({ id, plate: b.fix.plate, booked, avail: now + (atStation ? 0 : st.loopLeft), atStation, stopsLeft: r.stopsBetween(pos, r.length), kmLeft: Math.max(0, r.length - pos) });
   }
   buses.sort((a, b) => a.avail - b.avail);
+  // departures still to come today, plus overdue ones whose bus has not left yet (fall back to tomorrow's first ones)
+  const today = todaysDepartures(), overdue = t => now - t.dep < 45 * 60 && buses.some(b => b.booked === t);
+  let deps = today.filter(t => t.dep >= now - 60 || overdue(t)).map(t => ({ dep: t.dep, trip: t, day: 0 }));
+  if (deps.length < 4) deps = deps.concat(state.timetable.departures(klDay(1)).slice(0, 4 - deps.length).map(t => ({ dep: t.dep + 86400, trip: t, day: 1 })));
   const rows = deps.slice(0, 6).map(d => {
-    const i = buses.findIndex(b => b.avail <= d.dep + 15 * 60);
+    let i = d.day ? -1 : buses.findIndex(b => b.booked === d.trip);
+    if (i < 0) i = buses.findIndex(b => b.booked === undefined && b.avail <= d.dep + 15 * 60);
     const bus = i >= 0 ? buses.splice(i, 1)[0] : null;
-    const pred = bus ? Math.max(d.dep, bus.avail + (bus.atStation ? 0 : 120)) : d.dep;  // ~2 min turnaround
+    const pred = bus ? Math.max(d.dep, bus.avail + (bus.atStation ? 0 : TURNAROUND_S)) : d.dep;
     if (bus) state.buses.get(bus.id).eta = pred - now;
-    return { ...d, bus, pred, late: Math.round((pred - d.dep) / 60) };
-  });
+    return { ...d, bus, pred, late: Math.round((pred - d.dep) / 60), homeAt: pred + offsetTo(home, d.trip) };
+  }).sort((a, b) => a.pred - b.pred);
   const next = rows.find(x => x.pred >= now - 30);
   state.nextBusId = next?.bus?.id ?? null;
 
   // hero
   $('strip').classList.toggle('has-bus', !!next?.bus && !next.bus.atStation);
   if (next) {
-    setBigEta(next.pred - now);
+    setBigEta(next.pred - now); setArrival(next.pred - now, next.bus ? next.late : null);
     $('etaTitle').textContent = next.bus
       ? (next.bus.atStation ? `${next.bus.plate} is waiting at the station` : `${next.bus.plate} is ${next.bus.stopsLeft} stop${next.bus.stopsLeft === 1 ? '' : 's'} from the station`)
       : `Next departure from ${title(origin.name).replace(/ Pintu \w+$/, "")}`;
     const du = relText(usualDelay('d', next.dep));
-    $('etaSub').textContent = `Leaves ${hhmm(next.pred)}${next.late > 0 ? ` (${next.late} min late)` : du ? ` (${du})` : ''} · home at ${title(home.name)} ~${hhmm(next.pred + home.t)}`
+    $('etaSub').textContent = `${title(home.name)} about ${hhmm(next.homeAt)}${du && !next.bus ? ` · ${du}` : ''}`
       + (leaving ? ` · ${leaving.plate} is pulling out now` : '');
     if (next.bus && !next.bus.atStation) {
       const span = Math.max(2, Math.min(14.6, next.bus.kmLeft * 1.2)), pct = Math.max(0, Math.min(1, 1 - next.bus.kmLeft / span));
       $('stripBus').style.left = `calc(${pct * 100}% * .94)`; $('stripFill').style.width = `${pct * 94}%`;
     } else $('stripFill').style.width = '0';
   } else {
-    $('etaNum').textContent = '--'; $('etaUnit').textContent = '';
+    $('etaNum').textContent = '--'; $('etaUnit').textContent = ''; setArrival(null);
     $('etaTitle').textContent = 'No more departures today'; $('etaSub').textContent = 'Check back in the morning';
   }
 
@@ -614,12 +676,12 @@ function updateDepartures() {
     li.innerHTML = `<span class="tag ${tag}">${x.bus ? 'Live' : 'Sched'}</span><div class="what"><div></div><div class="eta-sub"></div></div><div class="when">${whenCell(Math.round((x.pred - now) / 60), x.pred)}</div>`;
     li.querySelector('.what div').textContent = x.bus ? `${x.bus.plate}${x.bus.atStation ? ' · at station' : ''}` : (x.day ? 'Tomorrow' : 'Timetable');
     const du = relText(usualDelay('d', x.dep));
-    li.querySelector('.what .eta-sub').textContent = `Home ~${hhmm(x.pred + home.t)}${x.late > 0 ? ` · ${x.late} min late` : du ? ` · ${du}` : ''}`;
+    li.querySelector('.what .eta-sub').textContent = `Home ~${hhmm(x.homeAt)}${x.late > 0 ? ` · ${x.late} min late` : du ? ` · ${du}` : ''}`;
     ul.appendChild(li);
   }
   updateRelNote();
   updateLiveBadge();
-  if (next) checkAlert(`dep|${next.dep}|${next.day}`, next.pred - now,
+  if (next) checkAlert(`dep|${klDay(next.day).ymd}|${next.dep % 86400}`, next.pred - now,
     `${ROUTE} leaves in ${Math.max(0, Math.round((next.pred - now) / 60))} min`,
     `${next.bus ? next.bus.plate : 'The next bus'} leaves ${title(origin.name)} at ${hhmm(next.pred)}`, `min until it leaves ${title(origin.name)}`, next.bus?.plate || ROUTE);
 }
@@ -631,13 +693,15 @@ function frameBusAndStop() {
   setFollow(false);
   if (!b?.render) { map.easeTo({ center: [s.lon, s.lat], zoom: 15.5, duration: 1200 }); return; }
   const bounds = new maplibregl.LngLatBounds([s.lon, s.lat], [s.lon, s.lat]).extend([b.render.lon, b.render.lat]);
-  map.fitBounds(bounds, { padding: { top: 140, bottom: 140, left: 50, right: 90 }, maxZoom: 16.5,
+  map.fitBounds(bounds, { padding: { top: 110, bottom: 40, left: 50, right: 90 }, maxZoom: 16.5,
     pitch: state.view3d ? 55 : 0, bearing: map.getBearing(), duration: 1600 });
 }
 
 function syncMini() {
   $('miniNum').textContent = $('etaNum').textContent; $('miniUnit').textContent = $('etaUnit').textContent;
-  $('miniKicker').textContent = $('etaKicker').textContent; $('miniTitle').textContent = $('etaTitle').textContent;
+  $('miniKicker').textContent = state.route ? `${tripDir() === 'home' ? 'From' : 'To'} ${title(boardingStop().name).replace(/ Pintu \w+$/, '')}` : ''; $('miniTitle').textContent = $('etaTitle').textContent;
+  $('miniStatus').textContent = $('etaStatus').textContent; $('miniClock').textContent = $('etaClock').textContent;
+  $('miniFill').style.width = $('stripFill').style.width || '0';
 }
 
 // ---------- reliability: learn how late each timetabled trip usually runs ----------
@@ -645,13 +709,12 @@ function syncMini() {
 const REL_KEY = 'rel.' + ROUTE;
 let rel = store.get(REL_KEY, {});
 const klSecsOf = unix => (((unix + 8 * 3600) % 86400) + 86400) % 86400;
-function recordDelay(kind, actualSecs, offsetFromDep) {
-  // match to the timetabled departure this run most likely belongs to (from 5 min early to 25 min late)
-  const deps = todaysDepartures();
+function recordDelay(kind, actualSecs, trip, stop) {
+  // Without a trip id, match the timetabled departure this run most likely belongs to (5 min early to 25 min late).
   let best = null;
-  for (const d of deps) {
-    const delay = actualSecs - (d + offsetFromDep);
-    if (delay >= -300 && delay <= 1500 && (best == null || Math.abs(delay) < Math.abs(best.delay))) best = { d, delay };
+  for (const t of trip ? [trip] : todaysDepartures()) {
+    const delay = clockDiff(actualSecs, t.dep + (stop ? offsetTo(stop, t) : 0));
+    if (delay >= -300 && delay <= (trip ? 3600 : 1500) && (best == null || Math.abs(delay) < Math.abs(best.delay))) best = { d: t.dep, delay };
   }
   if (!best) return;
   const day = klDay(0).ymd, bucket = (rel[kind] ||= {}), arr = (bucket[best.d] ||= []);
@@ -660,22 +723,22 @@ function recordDelay(kind, actualSecs, offsetFromDep) {
   if (arr.length > 12) arr.splice(0, arr.length - 12);
   store.set(REL_KEY, rel);
 }
-function observeTrip(old, v, dist) {
-  const r = state.route;
+function observeTrip(old, bus) {
+  const r = state.route, { fix: v, dist, trip } = bus;
   if (!r || !old?.onRoute || old.dist == null || v.timestamp <= old.fix.timestamp) return;
   const dt = v.timestamp - old.fix.timestamp;
   if (dt > 600 || dist - old.dist > 4 || dist < old.dist) return;   // gap too big or not a forward move
   // left Kwasa Sentral: back-date to when it was at the start of the loop
-  if (old.dist < 0.4 && dist >= 0.4 && dist < 2.5) recordDelay('d', klSecsOf(v.timestamp) - r.timeAt(dist), 0);
+  if (old.dist < 0.4 && dist >= 0.4 && dist < 2.5) recordDelay('d', klSecsOf(v.timestamp) - r.timeAt(dist) * bus.scale, trip, null);
   // passed the home stop: interpolate the moment it went by
   const home = r.stops.find(x => x.id === state.stopId);
   if (home && old.dist < home.dist && dist >= home.dist) {
     const at = old.fix.timestamp + (home.dist - old.dist) / Math.max(1e-6, dist - old.dist) * dt;
-    recordDelay('h_' + home.id, klSecsOf(at), home.t);
+    recordDelay('h_' + home.id, klSecsOf(at), trip, home);
   }
 }
 function matchDep(secs) {   // nearest timetabled departure to a time
-  let best = null; for (const d of todaysDepartures()) if (best == null || Math.abs(d - secs) < Math.abs(best - secs)) best = d;
+  let best = null; for (const { dep: d } of todaysDepartures()) if (best == null || Math.abs(d - secs) < Math.abs(best - secs)) best = d;
   return best ?? secs;
 }
 function usualDelay(kind, dep) {
@@ -706,7 +769,7 @@ function updateBanner() {
     msg = `<b>Can't reach live bus data.</b> Check your internet connection. Times shown are from the timetable.`; kind = 'err';
   } else if (state.lastFetch && deps.length) {
     // a timetabled bus should be on the road now (left 3+ min ago and not yet finished its loop)
-    const shouldRun = deps.some(d => now - d >= 180 && now - d <= r.duration);
+    const shouldRun = deps.some(t => now - t.dep >= 180 && now - t.dep <= t.dur);
     const liveNow = [...state.buses.values()].some(b => !b.lost && b.onRoute);
     // silence we actually watched: since the last live bus this session, or since the app opened
     const seenThisVisit = (state.lastLiveAt || 0) >= state.openedAt;
@@ -726,7 +789,7 @@ function updateLiveBadge() {
   if (!state.lastFetch) { $('liveText').textContent = state.feedOk ? 'Live' : 'Connecting'; return; }
   const ago = Math.round((Date.now() - state.lastFetch) / 1000);
   const n = [...state.buses.values()].filter(b => !b.lost).length, idle = state.buses.size - n;
-  $('liveText').textContent = `${state.feedOk ? 'Live' : 'Offline'} · ${n} bus${n === 1 ? '' : 'es'} on route${idle ? ` + ${idle} resting` : ''} · ${ago < 5 ? 'just now' : ago + 's ago'}`;
+  $('liveText').textContent = `${state.feedOk ? 'Live' : 'Offline'} · ${n} bus${n === 1 ? '' : 'es'}${idle ? ` + ${idle} resting` : ''} · ${ago < 5 ? 'just now' : ago + 's ago'}`;
 }
 
 // ---------- alerts ----------
@@ -749,7 +812,7 @@ async function notify(titleText, body) {
   try {
     if ('Notification' in window && Notification.permission === 'granted') {
       const reg = await navigator.serviceWorker?.getRegistration();
-      const opts = { body, tag: 'bus-arrival', renotify: true, requireInteraction: true, vibrate: [300, 120, 300, 120, 600], icon: 'icons/icon-192.png', badge: 'icons/icon-192.png' };
+      const opts = { body, tag: 'bus-arrival', renotify: true, requireInteraction: true, vibrate: [300, 120, 300, 120, 600], icon: 'icons/icon-192.png', badge: 'icons/badge-96.png' };
       if (reg) await reg.showNotification(titleText, opts); else new Notification(titleText, opts);
     }
   } catch (e) { console.warn('notify failed', e); }
@@ -780,8 +843,9 @@ function renderAlertUi() {
   const home = state.route && tripDir() === 'home';
   $('btnAlert').setAttribute('aria-pressed', state.alertOn);
   $('alertMin').textContent = state.alertMin;
-  $('alertSub').textContent = home ? 'Alert me before it leaves the MRT' : 'Alert me when the bus is';
-  $('alertTitle').textContent = state.alertOn ? `Alert on · ${state.alertMin} min before` : (home ? 'Departure alert off' : 'Arrival alert off');
+  $('alertWhen').hidden = !state.alertOn;
+  $('alertTitle').textContent = home ? 'Departure alert' : 'Arrival alert';
+  $('alertSub').textContent = !state.alertOn ? 'Off' : `${state.alertMin} min before it ${home ? 'leaves the MRT' : 'reaches your stop'}`;
 }
 
 // ---------- UI ----------
@@ -816,11 +880,24 @@ function flyToStop() {
   map.flyTo({ center: [s.lon, s.lat], zoom: 16.4, pitch: state.view3d ? 62 : 0, bearing: map.getBearing() + 40, duration: 2200, essential: true });
 }
 
+// Tablets, desktops and phones held sideways show the panel at the side (same query as in app.css).
+const sideLayout = matchMedia('(min-width: 700px), (orientation: landscape) and (max-height: 500px)');
+
+// Keep stops and buses centred in the part of the map the panel does not cover.
+function padMap(duration = 0) {
+  const sheet = $('sheet'), mini = sheet.classList.contains('mini'), side = sideLayout.matches;
+  if (!side && sheet.classList.contains('open')) return;   // the list covers the map only for a moment
+  const box = sheet.getBoundingClientRect();
+  const beside = side && (!mini || innerHeight <= 500);   // on a short screen even the small card is best avoided sideways
+  const padding = { top: 0, right: 0, left: beside ? box.right : 0, bottom: beside ? 0 : Math.min(innerHeight - box.top, innerHeight * 0.62) };
+  if (duration) map.easeTo({ padding, duration }); else map.setPadding(padding);
+}
+
 function fitRoute(animate = true) {
   const b = new maplibregl.LngLatBounds();
   state.route.shape.forEach(p => b.extend([p[0], p[1]]));
   setFollow(false);
-  map.fitBounds(b, { padding: { top: 120, bottom: innerWidth >= 900 ? 60 : 330, left: innerWidth >= 900 ? 440 : 30, right: 70 },
+  map.fitBounds(b, { padding: { top: 80, bottom: 30, left: 30, right: 70 },
     pitch: state.view3d ? 50 : 0, bearing: state.view3d ? -20 : 0, duration: animate ? 1800 : 0 });
 }
 
@@ -838,7 +915,8 @@ function toast(msg) {
 }
 
 function wireUi() {
-  $('jrSwap').onclick = () => setTrip(tripDir() === 'mrt' ? 'home' : 'mrt');
+  $('segMrt').onclick = () => { if (tripDir() !== 'mrt') setTrip('mrt'); };
+  $('segHome').onclick = () => { if (tripDir() !== 'home') setTrip('home'); };
   $('autoDir').onchange = () => setTrip($('autoDir').checked ? 'auto' : tripDir());
   const openPicker = () => { $('picker').hidden = false; $('stopSearch').value = ''; buildPicker(); };
   $('jrA').onclick = $('jrB').onclick = e => { if (e.currentTarget.dataset.kind === 'home') openPicker(); };
@@ -847,29 +925,65 @@ function wireUi() {
   $('stopSearch').oninput = buildPicker;
   // Panel has three sizes on phones: mini (full map), normal, open (list).
   const sheet = $('sheet');
-  const setSheet = mode => {
-    sheet.classList.toggle('mini', mode === 'mini'); sheet.classList.toggle('open', mode === 'open');
-    $('btnFull').setAttribute('aria-pressed', mode === 'mini');
-    $('btnFull').title = $('btnFull').ariaLabel = mode === 'mini' ? 'Show panel' : 'Full map';
-    if (mode !== 'open') sheet.scrollTop = 0;
-    syncMini();
-  };
   const mode = () => sheet.classList.contains('mini') ? 'mini' : sheet.classList.contains('open') ? 'open' : 'normal';
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  const setSheet = (next, moveMap = true) => {
+    const from = sheet.offsetHeight, was = mode();
+    sheet.style.height = ''; sheet.classList.remove('dragging');
+    sheet.classList.toggle('mini', next === 'mini'); sheet.classList.toggle('open', next === 'open');
+    document.body.classList.toggle('mini', next === 'mini');
+    $('btnFull').setAttribute('aria-pressed', next === 'mini');
+    $('btnFull').title = $('btnFull').ariaLabel = next === 'mini' ? 'Show panel' : 'Full map';
+    $('grabber').setAttribute('aria-expanded', next === 'open');
+    if (next !== 'open') sheet.scrollTop = 0;
+    syncMini();
+    const to = sheet.offsetHeight;
+    if (next !== was) padMap(moveMap ? 320 : 0);   // before animating, so it measures the final size
+    if (!calm.matches) {
+      const timing = { duration: 320, easing: 'cubic-bezier(.32, .72, 0, 1)' };
+      if (next === 'mini') sheet.animate([{ opacity: 0, transform: 'translateY(24px)' }, { opacity: 1, transform: 'none' }], timing);
+      else if (from !== to && !sideLayout.matches) sheet.animate([{ height: from + 'px' }, { height: to + 'px' }], timing);
+    }
+  };
   $('btnFull').onclick = () => {
     const going = mode() !== 'mini';
-    setSheet(going ? 'mini' : 'normal');
+    setSheet(going ? 'mini' : 'normal', !going);
     if (going) frameBusAndStop();
   };
   $('miniBar').onclick = () => setSheet('normal');
   $('grabber').onclick = () => setSheet(mode() === 'normal' ? 'open' : 'normal');
-  let sy = null;
-  sheet.addEventListener('touchstart', e => { sy = sheet.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
-  sheet.addEventListener('touchend', e => {
-    if (sy == null) return; const dy = e.changedTouches[0].clientY - sy; sy = null;
-    const m = mode();
-    if (dy < -40) setSheet(m === 'mini' ? 'normal' : 'open');
-    else if (dy > 50) setSheet(m === 'open' ? 'normal' : 'mini');
+  $('grabber').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('grabber').click(); } };
+
+  // Drag the panel: its top edge follows the finger, then settles on the nearest size.
+  let drag = null;
+  sheet.addEventListener('touchstart', e => {
+    drag = sideLayout.matches || e.touches.length > 1 ? null
+      : { y: e.touches[0].clientY, x: e.touches[0].clientX, at: e.timeStamp, h: sheet.offsetHeight, mode: mode(), top: sheet.scrollTop <= 0, on: false, dy: 0 };
   }, { passive: true });
+  sheet.addEventListener('touchmove', e => {
+    if (!drag) return;
+    const dy = e.touches[0].clientY - drag.y, dx = e.touches[0].clientX - drag.x;
+    if (!drag.on) {
+      if (Math.abs(dy) < 8 && Math.abs(dx) < 8) return;
+      // sideways, or scrolling the open list: leave it to the browser
+      if (Math.abs(dx) > Math.abs(dy) || (drag.mode === 'open' && (dy < 0 || !drag.top))) { drag = null; return; }
+      drag.on = true;
+      if (drag.mode !== 'mini') sheet.classList.add('dragging');
+    }
+    if (e.cancelable) e.preventDefault();
+    drag.dy = dy;
+    if (drag.mode !== 'mini') sheet.style.height = Math.max(110, Math.min(innerHeight * 0.84, drag.h - dy)) + 'px';
+  }, { passive: false });
+  const endDrag = e => {
+    const d = drag; drag = null;
+    if (!d?.on) return;
+    const flick = Math.abs(d.dy) / Math.max(1, e.timeStamp - d.at) > 0.5 && Math.abs(d.dy) > 24;
+    const moved = flick || Math.abs(d.dy) > 60, up = d.dy < 0;
+    const far = d.mode === 'open' && !up && d.h - d.dy < innerHeight * 0.25;   // pulled all the way down
+    setSheet(e.type === 'touchcancel' || !moved ? d.mode
+      : up ? (d.mode === 'mini' ? 'normal' : 'open') : d.mode === 'open' && !far ? 'normal' : 'mini');
+  };
+  sheet.addEventListener('touchend', endDrag); sheet.addEventListener('touchcancel', endDrag);
   $('btnStop').onclick = flyToStop;
   $('btnRoute').onclick = () => fitRoute();
   $('btnFollow').onclick = () => setFollow(!state.follow);
@@ -892,7 +1006,7 @@ function wireUi() {
   $('arriveOk').onclick = () => $('arrive').hidden = true;
   $('wakeLock').checked = store.get('wake', true);
   $('wakeLock').onchange = () => { store.set('wake', $('wakeLock').checked); syncWakeLock(); };
-  document.addEventListener('visibilitychange', () => { syncWakeLock(); if (!document.hidden) poll(); });
+  document.addEventListener('visibilitychange', () => { syncWakeLock(); if (!document.hidden) schedulePoll(0); });
   renderAlertUi();
 
   let deferred;
@@ -907,13 +1021,12 @@ async function boot() {
   catch (e) { $('routeName').textContent = e.message; return; }
   // Bring back buses seen recently (they may be resting and missing from the feed).
   for (const f of store.get('seen.' + ROUTE, [])) {
-    if (Date.now() / 1000 - f.timestamp > LOST_KEEP_S) continue;
-    const proj = state.route.project(f.lon, f.lat, f.bearing, f.speed, null);
-    const onRoute = !!proj && proj.off < 120;
-    state.buses.set(f.id, { fix: f, onRoute, dist: onRoute ? proj.dist : null, lost: true, eta: null });
+    if (Math.abs(Date.now() / 1000 - f.timestamp) > LOST_KEEP_S) continue; // too old, or a broken clock
+    state.buses.set(f.id, { ...locate(f, null), lost: true });
   }
   const ready = () => {
     styleMap(); addRouteLayers(); renderStops(); setTimeout(() => updateDaylight(true), 0);
+    padMap(); addEventListener('resize', () => padMap());
     fitRoute(false);
     // cinematic intro: sweep in to the user's stop then settle on the route
     const s = boardingStop();
@@ -922,9 +1035,8 @@ async function boot() {
   };
   if (map.isStyleLoaded()) ready(); else map.once('load', ready);
   await poll();
-  setInterval(poll, POLL_MS);
   setInterval(() => { updateLiveBadge(); }, 1000);
-  setInterval(() => { if (!state.buses.size) updateEta(); }, 30000);
+  setInterval(updateEta, 10000); // keep counting down between feed versions
 }
 boot();
 

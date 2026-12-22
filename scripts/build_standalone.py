@@ -12,12 +12,12 @@ routes = sys.argv[1:] or ["T801"]
 
 html = read("index.html")
 js = "\n".join(re.sub(r"^(import .*;|export )", lambda m: "" if m.group(0).startswith("import") else "", read(f"js/{f}"), flags=re.M)
-               for f in ("gtfsrt.js", "route.js", "sun.js", "bus3d.js", "landmarks.js", "app.js"))
+               for f in ("gtfsrt.js", "route.js", "timetable.js", "sun.js", "bus3d.js", "landmarks.js", "app.js"))
 data = {r: json.loads(read(f"data/{r}.json")) for r in routes}
 icon = read("icons/icon.svg").replace('"', "'").replace("\n", "")
 
 html = html.replace('<link rel="manifest" href="manifest.webmanifest">\n', "")
-html = html.replace('<link rel="apple-touch-icon" href="icons/icon-192.png">\n', "")
+html = html.replace('<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">\n', "")
 html = html.replace('href="icons/icon.svg"', 'href="data:image/svg+xml,' + icon.replace("#", "%23") + '"')
 html = html.replace('<link rel="stylesheet" href="vendor/maplibre-gl.css">', "<style>" + read("vendor/maplibre-gl.css") + "</style>")
 html = html.replace('<link rel="stylesheet" href="css/app.css">', "<style>" + read("css/app.css") + "</style>")
