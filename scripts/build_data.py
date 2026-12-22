@@ -25,6 +25,27 @@ def secs(hms):
     return h * 3600 + m * 60 + s
 
 
+def build_services(feed):
+    """Weekly calendar per service, plus the dates it is added (holidays) or removed."""
+    services = {c["service_id"]: {
+        "days": [int(c[d]) for d in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")],
+        "start": c["start_date"], "end": c["end_date"]} for c in feed.get("calendar", [])}
+    for x in feed.get("calendar_dates", []):
+        # a service may exist only as a list of dates, with no weekly calendar
+        s = services.setdefault(x["service_id"], {"days": [0] * 7, "start": x["date"], "end": x["date"]})
+        s.setdefault("added" if x["exception_type"] == "1" else "removed", []).append(x["date"])
+    return services
+
+
+def same_timetable(old, new):
+    """True when only the services' start dates differ: the source moves those forward every day."""
+    def strip(d):
+        return {**d, "services": {k: {**v, "start": None} for k, v in d["services"].items()}}
+    if strip(old) != strip(new):
+        return False
+    return all(old["services"][k]["start"] <= v["start"] for k, v in new["services"].items())
+
+
 def build(feed, cat, short):
     routes = [r for r in feed["routes"]
               if short in (r.get("route_short_name"), r.get("route_long_name"), r["route_id"])]
@@ -70,19 +91,23 @@ def build(feed, cat, short):
                 "lat": round(float(s["stop_lat"]), 6), "lon": round(float(s["stop_lon"]), 6),
                 "dist": round(float(first_rows[i]["shape_dist_traveled"] or 0), 4), "t": offsets[i],
             })
-        departures = defaultdict(list)
+        departures, ptrip_times = defaultdict(list), {}
         for t in ptrips:
-            departures[t["service_id"]].append(secs(st[t["trip_id"]][0]["departure_time"]))
+            rows = st[t["trip_id"]]
+            dep = secs(rows[0]["departure_time"])
+            departures[t["service_id"]].append(dep)
+            ptrip_times[t["trip_id"]] = [t["service_id"], dep, secs(rows[-1]["arrival_time"]) - dep]
         patterns.append({
             "direction": direction, "headsign": ptrips[0].get("trip_headsign", ""),
             "shape": [[round(float(r["shape_pt_lon"]), 6), round(float(r["shape_pt_lat"]), 6),
                        round(float(r["shape_dist_traveled"] or 0), 4)] for r in shape],
             "stops": pstops,
+            # trip_id -> [service_id, departure, running time]. The live feed sends the same trip ids.
+            "trips": dict(sorted(ptrip_times.items())),
+            # still read by copies of the app cached before "trips" existed
             "departures": {k: sorted(set(v)) for k, v in departures.items()},
         })
-    services = {c["service_id"]: {
-        "days": [int(c[d]) for d in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")],
-        "start": c["start_date"], "end": c["end_date"]} for c in feed["calendar"]}
+    services = build_services(feed)
     used = {s for p in patterns for s in p["departures"]}
     return {
         "route": short, "routeId": route["route_id"], "category": cat,
@@ -91,6 +116,17 @@ def build(feed, cat, short):
         "services": {k: v for k, v in services.items() if k in used},
         "patterns": patterns,
     }
+
+
+def write_if_changed(path, data):
+    try:
+        with open(path) as f:
+            if same_timetable(json.load(f), data):
+                return
+    except (OSError, ValueError, KeyError):
+        pass  # no usable previous file: write a new one
+    with open(path, "w") as f:
+        json.dump(data, f, separators=(",", ":"))
 
 
 def main():
@@ -102,8 +138,7 @@ def main():
             feeds.setdefault(cat, load(cat))
             data = build(feeds[cat], cat, short)
             if data:
-                with open(os.path.join(OUT, f"{short}.json"), "w") as f:
-                    json.dump(data, f, separators=(",", ":"))
+                write_if_changed(os.path.join(OUT, f"{short}.json"), data)
                 index.append({"route": short, "category": cat, "name": data["name"]})
                 print(f"{short}: {cat}, {len(data['patterns'])} pattern(s)")
                 break

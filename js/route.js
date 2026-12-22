@@ -44,8 +44,10 @@ export class Route {
   /**
    * Project a GPS fix onto the route. Uses heading and the previous position
    * to pick the right pass where the route uses the same road twice.
+   * `trip` ({elapsed, scale}: seconds since its timetabled start, and its running time
+   * relative to the usual one) decides when there is no previous position on that trip.
    */
-  project(lon, lat, bearing, speed, prevDist) {
+  project(lon, lat, bearing, speed, prevDist, trip = null) {
     let best = null;
     const kx = Math.cos(rad(lat)) * R * Math.PI / 180, ky = R * Math.PI / 180;
     for (let i = 0; i < this.shape.length - 1; i++) {
@@ -57,11 +59,17 @@ export class Route {
       if (off > 250) continue;
       const dist = ad + (bd - ad) * f;
       let score = off;
-      if (speed > 3 && angleDiff(bearing, this.segBearing[i]) > 100) score += 120;
+      // stopped buses keep reporting a usable heading; exactly 0 then means "unknown"
+      if ((speed > 3 || bearing) && angleDiff(bearing, this.segBearing[i]) > 100) score += 120;
       if (prevDist != null) {
         let delta = dist - prevDist;
-        if (delta < -this.length / 2) delta += this.length; // wrapped round the loop
+        if (!trip && delta < -this.length / 2) delta += this.length; // wrapped round the loop (never within one trip)
         if (delta < -0.15 || delta > 3) score += 90;
+      }
+      if (trip && prevDist == null) {
+        // Running late is common, running early is rare, so early costs more.
+        const lateMin = (Math.max(0, trip.elapsed) - this.timeAt(dist) * trip.scale) / 60;
+        score += Math.min(120, lateMin >= 0 ? lateMin * 4 : -lateMin * 8); // costs tuned on recorded trips
       }
       if (!best || score < best.score) best = { dist, off, score };
     }

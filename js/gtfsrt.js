@@ -67,3 +67,13 @@ export function decodeVehicles(arrayBuffer) {
   });
   return { timestamp: feed.header?.timestamp || 0, vehicles };
 }
+
+/**
+ * Some buses report a broken clock (a fix dated years ahead, or long ago).
+ * Compare with the feed's own clock, not the phone's, which may be wrong too.
+ */
+export function hasPlausibleTime(vehicle, feedTimestamp, maxAgeS) {
+  if (!feedTimestamp) return true;
+  const age = feedTimestamp - vehicle.timestamp;
+  return age >= -60 && age <= maxAgeS;
+}
