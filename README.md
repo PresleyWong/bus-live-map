@@ -1,40 +1,19 @@
 # Bas Mana?
 
-A Progressive Web App that shows Rapid KL MRT feeder bus **T801** live on a 3D map,
-lets you pick the stop you board at, and alerts you when the bus is about to arrive.
+See where Rapid KL MRT feeder bus **T801** is right now, when it reaches your stop, and get an alert before it arrives.
 
-- Live positions: [data.gov.my GTFS Realtime](https://developer.data.gov.my/realtime-api/gtfs-realtime) (Prasarana), updated every 30 s and read straight from the browser.
-- Route, stops and timetable: GTFS Static from the same API, pre-built into `data/T801.json` by `scripts/build_data.py`.
-  A daily GitHub Action (`refresh-data.yml`) rebuilds it.
-- Map: MapLibre GL (vendored in `vendor/`) with OpenFreeMap tiles and 3D buildings.
+**[Open the app](https://presleywong.github.io/bus-live-map/)** (phone, tablet or computer, nothing to sign up for)
 
-## Run locally
+## Using the app
 
-```sh
-python3 -m http.server 8000
-# open http://localhost:8000
-```
+- **[User guide](docs/user-guide.md)**: install it, set your stop, turn on alerts, and fix common problems.
+- **[What's new](CHANGELOG.md)**
 
-## Other routes
+## Working on the app
 
-```sh
-python3 scripts/build_data.py T801 T802 U6000
-```
-then open `?route=T802`.
+- **[Development](docs/development.md)**: run it locally, how it works, tests, and adding routes.
+- **[Deployment](docs/deployment.md)**: host it on GitHub Pages, release and roll back.
 
-## Tests
-
-```sh
-npm test
-```
-Needs Node 20+ and Python 3; nothing to install. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
-
-## Hosting
-
-Static files only. Step-by-step guide for GitHub Pages: see [DEPLOY.md](DEPLOY.md).
-Short version: public repo → upload these files → Settings → Pages → Deploy from branch → `main` / root.
-
-## Alert limits
-
-Alerts are checked by the open page. They work while the app is open or recently backgrounded
-(turn on "Keep screen on" for best results). There is no server, so a fully closed app cannot alert you.
+Bus data comes from [data.gov.my](https://developer.data.gov.my/realtime-api/gtfs-realtime) (Prasarana).
+Map by [OpenFreeMap](https://openfreemap.org), © [OpenStreetMap](https://www.openstreetmap.org/copyright).
+This is an independent project, not an official Rapid KL app.
