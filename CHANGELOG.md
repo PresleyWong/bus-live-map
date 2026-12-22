@@ -23,6 +23,7 @@ Notable changes to Bas Mana?, newest first. Each release lists what users will n
 - Alerts repeat every day, and use the timetable when no live bus is on its way.
 - The app no longer says "Offline" when the bus service is only busy for a moment.
 - Updates install properly. Some phones could get stuck on an old version.
+- The browser tab keeps the name "Bas Mana?" instead of changing to "T801 Live 3D".
 
 ### For developers
 
