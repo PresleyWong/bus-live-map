@@ -66,6 +66,7 @@ function makeMaterials(route) {
   const std = (o) => new THREE.MeshStandardMaterial(o);
   return {
     paint: std({ color: 0xf4f6f8, roughness: 0.35, metalness: 0.15 }),
+    paintNext: std({ color: 0xff9500, roughness: 0.35, metalness: 0.05 }),
     paintLost: std({ color: 0x8a93a6, roughness: 0.6, metalness: 0.05 }),
     glass: std({ color: 0x0b1726, roughness: 0.08, metalness: 0.7, emissive: 0x2a4a6a, emissiveIntensity: 0.55 }),
     glassLost: std({ color: 0x1a2130, roughness: 0.2, metalness: 0.4 }),
@@ -200,24 +201,26 @@ export class BusLayer {
     for (const b of list) {
       seen.add(b.id);
       let g = this.buses.get(b.id);
-      if (!g) { g = this.template.clone(true); this.scene.add(g); this.buses.set(b.id, g); g.userData.lost = null; }
+      if (!g) { g = this.template.clone(true); this.scene.add(g); this.buses.set(b.id, g); }
       const m = maplibregl.MercatorCoordinate.fromLngLat([b.lon, b.lat], 0);
       g.position.set((m.x - mo.x) / this.s, -(m.y - mo.y) / this.s, 0);
       g.rotation.set(0, 0, -b.bearing * Math.PI / 180);
       g.scale.setScalar(b.scale);
-      if (g.userData.lost !== b.lost) this.setLost(g, b.lost);
+      const look = b.lost ? 'lost' : b.next ? 'next' : 'live';
+      if (g.userData.look !== look) this.setLook(g, look);
     }
     for (const [id, g] of this.buses) if (!seen.has(id)) { this.scene.remove(g); this.buses.delete(id); }
     this.map?.triggerRepaint();
   }
 
-  setLost(g, lost) {
-    g.userData.lost = lost;
+  /** 'live' (white), 'next' (orange: the one you are waiting for) or 'lost' (grey, lights off). */
+  setLook(g, look) {
+    g.userData.look = look;
     const M = this.M;
     g.traverse(o => {
       if (!o.isMesh) return;
       const base = o.userData.baseMat || (o.userData.baseMat = o.material);
-      if (!lost) { o.material = base; o.visible = true; return; }
+      if (look !== 'lost') { o.material = look === 'next' && base === M.paint ? M.paintNext : base; o.visible = true; return; }
       if (base === M.paint) o.material = M.paintLost;
       else if (base === M.glass) o.material = M.glassLost;
       else if ([M.head, M.tail, M.sign, M.signRear, M.red, M.blue].includes(base)) o.material = M.off;

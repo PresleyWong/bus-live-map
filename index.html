@@ -51,6 +51,9 @@
     </button>
   </nav>
 
+  <div class="toast glass" id="toast" role="status"></div>
+  <div class="sr-only" id="etaSpoken" role="status"></div>
+
   <section class="sheet glass" id="sheet">
     <div class="grabber" id="grabber" role="button" aria-label="Show more" aria-expanded="false" tabindex="0"></div>
 
@@ -89,12 +92,17 @@
     <div class="group" id="alertCard">
       <div class="row">
         <span class="ico ico-bell"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.5-2.5h-5A2.5 2.5 0 0 0 12 22m7-6V11a7 7 0 0 0-5.500-6.800V3a1.500 1.500 0 0 0-3 0v1.200A7 7 0 0 0 5 11v5l-2 2v1h18v-1z"/></svg></span>
-        <span class="row-txt"><span class="row-t" id="alertTitle">Arrival alert</span><span class="row-s" id="alertSub"></span></span>
+        <span class="row-txt"><span class="row-t" id="alertTitle">Arrival alert</span><span class="row-s" id="alertSub" aria-live="polite"></span></span>
         <button class="switch" id="btnAlert" aria-pressed="false" aria-labelledby="alertTitle"></button>
       </div>
       <div class="row" id="alertWhen" hidden>
-        <span class="row-txt"><span class="row-t"><span id="alertMin">5</span> min before</span></span>
+        <div class="seg presets" id="alertPresets" role="group" aria-label="Minutes before"><button data-min="5">5 min</button><button data-min="10">10 min</button><button data-min="15">15 min</button></div>
         <div class="stepper"><button id="minus" aria-label="Fewer minutes">−</button><button id="plus" aria-label="More minutes">+</button></div>
+      </div>
+      <div class="row alert-note" id="alertNote" hidden>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 2 1 21h22zm1 15h-2v-2h2zm0-4h-2V9h2z"/></svg>
+        <span class="row-txt" id="alertNoteText" role="status"></span>
+        <button class="text-btn" id="btnAllow" hidden>Allow</button>
       </div>
     </div>
 
@@ -113,29 +121,38 @@
         <label class="row"><span class="row-txt"><span class="row-t">Keep screen on while an alert is set</span></span><input class="switch" type="checkbox" id="wakeLock" role="switch"></label>
       </div>
       <p class="note" id="tripHint"></p>
+      <div class="group">
+        <a class="row" href="https://github.com/PresleyWong/bus-live-map/blob/main/docs/user-guide.md" target="_blank" rel="noopener"><span class="row-txt"><span class="row-t">Help</span><span class="row-s">Alerts, the map and common problems</span></span><span class="jr-edit">Open</span></a>
+      </div>
       <button class="install" id="btnInstall" hidden>Install app</button>
       <p class="fine">Live data: <a href="https://developer.data.gov.my/realtime-api/gtfs-realtime" target="_blank" rel="noopener">data.gov.my GTFS Realtime</a> (Prasarana). Map © <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>. Arrival times are estimates from the timetable and live position.</p>
     </div>
   </section>
 
-  <div class="picker" id="picker" hidden>
+  <div class="picker" id="picker" role="dialog" aria-modal="true" aria-label="Choose your stop" hidden>
     <div class="picker-card glass">
+      <div class="picker-intro" id="pickerIntro" hidden>
+        <h2 id="pickerTitle" tabindex="-1">Which stop is yours?</h2>
+        <p>Arrival times and alerts will be for this stop. You can change it later.</p>
+      </div>
       <div class="picker-head">
-        <input id="stopSearch" type="search" placeholder="Search for your home stop" autocomplete="off">
+        <input id="stopSearch" type="search" placeholder="Search stops" aria-label="Search for your home stop" autocomplete="off">
         <button id="closePicker">Cancel</button>
       </div>
+      <p class="picker-note" id="pickerNote" role="status"></p>
       <ol class="stop-list" id="stopList"></ol>
     </div>
   </div>
 
-  <div class="arrive" id="arrive" hidden>
+  <div class="arrive" id="arrive" role="alertdialog" aria-modal="true" aria-labelledby="arriveKicker" aria-describedby="arriveNum arriveUnit arrivePlate" hidden>
     <div class="arrive-ring"></div>
     <div class="arrive-card">
-      <div class="arrive-kicker">Bus approaching</div>
+      <div class="arrive-kicker" id="arriveKicker">Bus approaching</div>
       <div class="arrive-num" id="arriveNum">3</div>
       <div class="arrive-unit" id="arriveUnit"></div>
       <div class="arrive-plate" id="arrivePlate"></div>
       <button id="arriveOk">Got it</button>
+      <p class="arrive-note">This turns the alert off. Turn it on again for your next bus.</p>
     </div>
   </div>
 

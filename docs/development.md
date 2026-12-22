@@ -17,7 +17,7 @@ Useful URL options:
 | Option | Effect |
 |---|---|
 | `?route=T802` | Show another route, once its data is built |
-| `?time=18:45` | Preview the map's daylight at that time (Malaysia time). Bus times don't change |
+| `?time=18:45` | Preview the sun and shadows at that time (Malaysia time), in light mode only. Bus times don't change |
 | `?debug` | Expose the app state as `__blm` and the map as `__map` in the console |
 
 ## Tests
