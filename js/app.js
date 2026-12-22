@@ -350,7 +350,6 @@ async function loadRoute() {
   state.stopId = state.route.stops.some(s => s.id === saved) ? saved : (DEFAULT_STOP[ROUTE] || state.route.stops[0].id);
   $('routeBadge').textContent = ROUTE;
   $('routeName').textContent = title(state.data.name);
-  document.title = `${ROUTE} Live 3D`;
 }
 
 // Running time of a trip relative to the usual one: peak trips are timetabled slower.
