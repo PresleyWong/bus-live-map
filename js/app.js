@@ -216,10 +216,6 @@ function addRouteLayers() {
     layout: { 'text-field': ['get', 'name'], 'text-size': 11, 'text-offset': [0, 1.3], 'text-anchor': 'top', 'text-font': ['Noto Sans Regular'],
               'text-max-width': 9 },
     paint: { 'text-color': '#c8d6f0', 'text-halo-color': '#0b1220', 'text-halo-width': 1.5 } });
-  map.addLayer({ id: 'my-stop-label', type: 'symbol', source: 'stop-points', filter: ['get', 'mine'],
-    layout: { 'text-field': ['get', 'name'], 'text-size': 13, 'text-offset': [0, -2.4], 'text-anchor': 'bottom', 'text-font': ['Noto Sans Bold'],
-              'text-allow-overlap': true, 'text-max-width': 12 },
-    paint: { 'text-color': '#0058d0', 'text-halo-color': '#ffffff', 'text-halo-width': 2 } });
 
   map.addSource('buses', { type: 'geojson', data: empty });
   map.addSource('bus-points', { type: 'geojson', data: empty });
@@ -230,11 +226,17 @@ function addRouteLayers() {
     paint: { 'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-height': ['get', 'top'], 'fill-extrusion-base': ['get', 'base'],
              'fill-extrusion-opacity': 1, 'fill-extrusion-vertical-gradient': true } });
   addBusTag();
+  // The name sits above the stop, and moves to a free side when a bus tag is there. It is drawn over the 3D buildings.
+  map.addLayer({ id: 'my-stop-label', type: 'symbol', source: 'stop-points', filter: ['get', 'mine'],
+    layout: { 'text-field': ['get', 'name'], 'text-size': 13, 'text-font': ['Noto Sans Bold'], 'text-justify': 'auto',
+              'text-variable-anchor-offset': ['bottom', [0, -2.4], 'top', [0, 1.4], 'right', [-1.4, 0], 'left', [1.4, 0]],
+              'text-allow-overlap': true, 'text-max-width': 12 },
+    paint: { 'text-color': '#0058d0', 'text-halo-color': '#ffffff', 'text-halo-width': 2 } });
   map.addLayer({ id: 'bus-labels', type: 'symbol', source: 'bus-points',
-    layout: { 'icon-image': ['case', ['get', 'next'], 'bus-tag', ''], 'icon-text-fit': 'both', 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+    layout: { 'icon-image': ['case', ['get', 'next'], 'bus-tag', ''], 'icon-text-fit': 'both', 'icon-allow-overlap': true,
               'symbol-sort-key': ['case', ['get', 'next'], 1, 0],
               'text-field': ['get', 'label'], 'text-size': 12, 'text-offset': ['interpolate', ['linear'], ['zoom'], 13, ['literal', [0, -1.4]], 15.5, ['literal', [0, -2]], 18, ['literal', [0, -4.5]], 21, ['literal', [0, -12]]], 'text-anchor': 'bottom', 'text-font': ['Noto Sans Bold'],
-              'text-allow-overlap': true, 'text-ignore-placement': true },
+              'text-allow-overlap': true }, // always shown, and other labels keep clear of it
     paint: { 'text-color': ['case', ['get', 'next'], '#1c1c1e', '#ffffff'],
              'text-halo-color': ['case', ['get', 'next'], 'rgba(255, 149, 0, 0)', '#5a4630'], 'text-halo-width': 2.2 } });
 
@@ -314,7 +316,7 @@ function busFeatures(now) {
     bodies.push({ type: 'Feature', properties: { color: '#1b2236', base: 11 * k, top: 12.5 * k }, geometry: { type: 'Polygon', coordinates: [footprint(p.lon, p.lat, p.bearing, sc(ROOF))] } });
     bodies.push({ type: 'Feature', properties: { color: '#d8f4ff', base: 5 * k, top: 10 * k }, geometry: { type: 'Polygon', coordinates: [footprint(p.lon, p.lat, p.bearing, sc(NOSE))] } });
     const eta = b.lost ? ` · seen ${Math.max(1, Math.round((Date.now() / 1000 - b.fix.timestamp) / 60))} min ago`
-      : b.eta != null ? ` · ${fmtMin(b.eta / 60)}` : '';
+      : b.eta != null ? ` · ${b.eta < 30 ? 'Now' : fmtMin(b.eta / 60)}` : '';
     points.push({ type: 'Feature', properties: { next, label: `${b.fix.plate}${eta}` }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } });
   }
   return [{ type: 'FeatureCollection', features: bodies }, { type: 'FeatureCollection', features: points }];
@@ -590,7 +592,7 @@ function updateToMrt() {
       }
       b.eta = eta;
       live.push({ id, eta, dep: st.trip?.dep, lateMin: st.lateMin ?? undefined, late: lateText(st.lateMin), age: Math.round(Date.now() / 1000 - b.fix.timestamp),
-                  stops: r.stopsBetween(pos, target.dist), plate: b.fix.plate, distKm: target.dist - pos });
+                  stops: r.stopsBetween(pos, target.dist), plate: b.fix.plate, distKm: Math.max(0, target.dist - pos) });
     } else {
       // Already past the stop: it finishes this loop, then starts its next trip.
       const run = nextRun(b, st);
@@ -658,11 +660,11 @@ function updateToMrt() {
   updateLiveBadge();
   const today = klDay(0).ymd;
   if (next) checkAlert(`${today}|${next.id}|${state.buses.get(next.id)?.fix.tripId}|${state.stopId}`, next.eta,
-    `${ROUTE} arriving in ${Math.max(0, Math.round(next.eta / 60))} min`,
-    `${next.plate} is ${next.stops} stop${next.stops === 1 ? '' : 's'} from ${title(stop.name)}`, `min to ${title(stop.name)}`, next.plate);
+    'arriving',
+    `${next.plate} is ${next.stops} stop${next.stops === 1 ? '' : 's'} from ${title(stop.name)}`, [`min to ${title(stop.name)}`, `at ${title(stop.name)}`], next.plate);
   else if (nextSched) checkAlert(`${today}|sched|${nextSched.dep}|${state.stopId}`, nextSched.at - now,
-    `${ROUTE} due in ${Math.max(0, Math.round((nextSched.at - now) / 60))} min`,
-    `By timetable. No live position for this bus yet.`, `min to ${title(stop.name)} (timetable)`, ROUTE);
+    'due',
+    `By timetable. No live position for this bus yet.`, [`min to ${title(stop.name)} (timetable)`, `at ${title(stop.name)} (timetable)`], ROUTE);
 }
 
 // ---------- To Home: departures from the start of the loop (MRT Kwasa Sentral) ----------
@@ -730,8 +732,8 @@ function updateDepartures() {
   updateRelNote();
   updateLiveBadge();
   if (next) checkAlert(`dep|${klDay(next.day).ymd}|${next.dep % 86400}`, next.pred - now,
-    `${ROUTE} leaves in ${Math.max(0, Math.round((next.pred - now) / 60))} min`,
-    `${next.bus ? next.bus.plate : 'The next bus'} leaves ${title(origin.name)} at ${hhmm(next.pred)}`, `min until it leaves ${title(origin.name)}`, next.bus?.plate || ROUTE);
+    'leaves',
+    `${next.bus ? next.bus.plate : 'The next bus'} leaves ${title(origin.name)} at ${hhmm(next.pred)}`, [`min until it leaves ${title(origin.name)}`, `leaving ${title(origin.name)}`], next.bus?.plate || ROUTE);
 }
 
 // The default view: the next bus together with the stop you board at, or just the stop when no live bus is coming.
@@ -881,18 +883,21 @@ async function notify(titleText, body) {
 }
 
 let shownAlert = null; // the bus the open pop-up is about
-function checkAlert(key, etaSec, titleText, bodyText, unitText, plate) {
+// `verb` starts the notification ("arriving in 3 min"). `units` is the line under the big number: [while counting down, at "Now"].
+function checkAlert(key, etaSec, verb, bodyText, units, plate) {
   if (!state.alertOn || etaSec == null) return;
+  const min = Math.round(etaSec / 60), now = min < 1;
+  const showTime = () => { $('arriveNum').textContent = now ? 'Now' : min; $('arriveUnit').textContent = units[now ? 1 : 0]; };
   if (!$('arrive').hidden) { // already alerted: keep the number current, and leave later buses alone
-    if (key === shownAlert) $('arriveNum').textContent = Math.max(0, Math.round(etaSec / 60));
+    if (key === shownAlert) showTime();
     return;
   }
   if (etaSec <= state.alertMin * 60 + 20 && etaSec >= -30 && !state.alerted.has(key)) {
     shownAlert = key;
     state.alerted.add(key); store.set('alerted', [...state.alerted].slice(-30));
     chime();
-    notify(titleText, bodyText);
-    $('arriveNum').textContent = Math.max(0, Math.round(etaSec / 60)); $('arriveUnit').textContent = unitText; $('arrivePlate').textContent = plate;
+    notify(`${ROUTE} ${verb} ${now ? 'now' : `in ${min} min`}`, bodyText);
+    showTime(); $('arrivePlate').textContent = plate;
     setDialog('arrive', true, 'arriveOk');
   }
 }

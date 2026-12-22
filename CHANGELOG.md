@@ -20,6 +20,7 @@ Notable changes to Bas Mana?, newest first. Each release lists what users will n
 - Set the alert to 5, 10 or 15 minutes with one tap.
 - The bus list is easier to read: "10 min" stays together, and only live buses carry a label.
 - Changing your stop starts at your current one, and says so when a search finds nothing.
+- The bus tag on the map and the alert say "Now" instead of "0 min", and your stop's name moves aside when a bus tag needs the space.
 
 **More accurate**
 - See how late or early each live bus really is, and which trip it does next.
